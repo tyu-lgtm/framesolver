@@ -19,7 +19,8 @@ from .diagrams import member_diagrams
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
 WEB = os.path.abspath(WEB)
 
-STATE = {"model": None, "name": "(未読込)", "report": None}
+LOCK = threading.RLock()
+STATE = {"model": None, "name": "(未読込)", "report": None, "results": None, "path": None, "hist": None}
 
 
 def demo_model():
@@ -137,7 +138,7 @@ def load_data(m: Model):
     import numpy as np
     from .core import local_axes, load_pieces
     from .solver import element_loads
-    lcs = list(dict.fromkeys(list(m.load_cases()) + list(getattr(m, "defined_cases", []))))
+    lcs = list(m.load_cases())
     out = {}
     for lc in lcs:
         nodal = [[n] + list(map(float, v)) for (c, n), v in m.nodal_loads.items() if c == lc]
@@ -147,48 +148,91 @@ def load_data(m: Model):
         tot = np.zeros(3)
         for n in nodal:
             tot += n[1:4]
-        sw_tot = np.zeros(3)
+        parts = {"selfweight": np.zeros(3), "floor": np.zeros(3), "beam": np.zeros(3)}
+        floor_beam = []
         for eid, loads in element_loads(m, lc).items():
             e = m.elements[eid]
             x, y, z, L = local_axes(m.nodes[e.n1], m.nodes[e.n2], e.angle)
             R = np.vstack([x, y, z])
             for bl in loads:
                 pts, segs = load_pieces(bl, x, y, z, L)
-                f = sum((R.T @ P for _, P in pts), np.zeros(3)) +                     sum((R.T @ ((q1 + q2) / 2 * (s2 - s1)) for s1, s2, q1, q2 in segs), np.zeros(3))
+                f = sum((R.T @ P for _, P in pts), np.zeros(3)) + \
+                    sum((R.T @ ((q1 + q2) / 2 * (s2 - s1)) for s1, s2, q1, q2 in segs), np.zeros(3))
                 tot += f
-                if bl not in m.beam_loads:
-                    sw_tot += f
-        out[lc] = {"nodal": nodal, "beam": beam, "selfweight": m.selfweight.get(lc),
-                   "total": list(map(float, tot)), "selfweight_total": list(map(float, sw_tot))}
+                src = getattr(bl, "source", None) or ("beam" if bl in m.beam_loads else "selfweight")
+                parts[src] += f
+                if src == "floor":
+                    floor_beam.append({"elem": eid, "dir": bl.direction, "a": bl.a, "b": bl.b,
+                                       "w": bl.w, "w2": bl.w2})
+        out[lc] = {"nodal": nodal, "beam": beam, "floor_beam": floor_beam,
+                   "selfweight": m.selfweight.get(lc),
+                   "total": list(map(float, tot)), "selfweight_total": list(map(float, parts["selfweight"])),
+                   "floor_total": list(map(float, parts["floor"]))}
     combos = {c: m.combo_terms(c) for c in m.combos}
     return {"cases": out, "combos": combos}
 
 
 def model_geometry(m: Model):
-    lcs = list(m.load_cases())
-    for c in getattr(m, "defined_cases", []):
-        if c not in lcs:
-            lcs.append(c)
-    names = getattr(m, "section_names", {})
+    from .floorload import floor_report
+    from .project import CASE_TYPES
+    names = m.section_names or {}
+    flag = lambda f: "".join("1" if x else "0" for x in f) if f else "000000"  # noqa: E731
     return {
         "name": m.name,
         "nodes": {str(n): list(xyz) for n, xyz in m.nodes.items()},
-        "elements": [{"id": e.id, "n1": e.n1, "n2": e.n2, "type": e.type, "sec": e.sec,
-                      "secName": names.get(e.sec, str(e.sec)),
+        "elements": [{"id": e.id, "n1": e.n1, "n2": e.n2, "type": e.type, "sec": e.sec, "mat": e.mat,
+                      "angle": e.angle, "secName": names.get(e.sec, str(e.sec)),
+                      "ri": flag(e.release_i), "rj": flag(e.release_j),
                       "pin": [bool(e.release_i and any(e.release_i[3:])),
                               bool(e.release_j and any(e.release_j[3:]))]}
                      for e in m.elements.values()],
         "supports": {str(n): flags for n, flags in m.supports.items()},
-        "load_cases": lcs,
+        "springs": {str(n): list(map(float, k)) for n, k in m.springs.items()},
+        "rigid_links": m.rigid_links,
+        "stories": m.stories,
+        "load_cases": m.load_cases(),
+        "case_defs": [{"name": c, "type": m.case_defs.get(c, {}).get("type", "D"),
+                       "desc": m.case_defs.get(c, {}).get("desc", "")} for c in m.load_cases()],
+        "case_types": CASE_TYPES,
         "combos": list(m.combos),
+        "combo_defs": {k: {"type": m.combo_types.get(k, "ADD"), "items": [list(t) for t in v]}
+                       for k, v in m.combos.items()},
         "loads": load_data(m),
-        "sections": {str(k): {"name": names.get(k, str(k)), "A": v.A, "Iy": v.Iy, "Iz": v.Iz,
-                              "Zy": v.Zy, "Zz": v.Zz} for k, v in m.sections.items()},
+        "floor_types": m.floor_types,
+        "floor_loads": m.floor_loads,
+        "floor_report": floor_report(m) if m.floor_loads else [],
+        "nodal_masses": {str(k): list(map(float, v)) for k, v in m.nodal_masses.items()},
+        "selfweight_mass": m.selfweight_mass,
+        "load_mass": {"items": [list(t) for t in m.load_mass.get("items", [])],
+                      "dirs": list(m.load_mass.get("dirs", [True, True, False]))},
+        "materials": {str(k): {"name": m.material_names.get(k, f"材料{k}"), "E": v.E, "nu": v.nu,
+                               "density": v.density, "wd": v.weight_density} for k, v in m.materials.items()},
+        "sections": {str(k): {"name": names.get(k, str(k)), "A": v.A, "Iy": v.Iy, "Iz": v.Iz, "J": v.J,
+                              "Asy": v.Asy, "Asz": v.Asz, "Zy": v.Zy, "Zz": v.Zz,
+                              "shape": list(m.section_shapes[k]) if k in m.section_shapes else None}
+                     for k, v in m.sections.items()},
+        "path": STATE.get("path"),
+        "can_undo": bool(STATE["hist"] and STATE["hist"].undo),
+        "can_redo": bool(STATE["hist"] and STATE["hist"].redo),
+        "analyzed": STATE.get("results") is not None,
     }
 
 
+def _results():
+    """解析結果（全荷重ケース・組合せ）。モデルを変えると消える（Gen NX と同じ）。"""
+    if STATE.get("results") is None:
+        import time
+        t0 = time.time()
+        STATE["results"] = solve(STATE["model"])
+        STATE["solve_time"] = time.time() - t0
+    return STATE["results"]
+
+
 def static_result(m: Model, lc):
-    r = solve(m, [lc])[lc]
+    res = _results()
+    if lc not in res:
+        raise ValueError(f"荷重ケース {lc} の結果がありません")
+    r = res[lc]
     diag = member_diagrams(m, lc, n=13, result=r)   # 12 等分: Gen NX の 1/4・2/4・3/4 点を含む
     return {
         "lc": lc,
@@ -198,6 +242,31 @@ def static_result(m: Model, lc):
                           for eid, (fi, fj) in r.member_forces.items()},
         "diagrams": {str(eid): d for eid, d in diag.items()},
     }
+
+
+def analysis_summary():
+    import numpy as np
+    m = STATE["model"]
+    res = _results()
+    any_r = next(iter(res.values())) if res else None
+    info = getattr(any_r, "info", {}) if any_r is not None else {}
+    lines = [f"線形静的解析 完了（荷重ケース {len(m.load_cases())}・組合せ {len(m.combos)}、"
+             f"{STATE.get('solve_time', 0):.2f} 秒）"]
+    for d in info.get("diaphragms", []):
+        lines.append(f"剛床 {d['name']}（Z={d['level']:.0f}）: 節点 {d['nodes']} 個を代表点 "
+                     f"({d['center'][0]:.0f}, {d['center'][1]:.0f}) に従属")
+    if info.get("released"):
+        lines.append(f"支点と重なる剛床・剛体連結の自由度 {info['released']} 個は支点を優先")
+    af = info.get("auto_fixed") or {}
+    if af:
+        ex = "、".join(f"{k}({'・'.join(v)})" for k, v in list(af.items())[:8])
+        lines.append(f"剛性のない自由度を自動拘束: 節点 {len(af)} 個（例 {ex}{' ほか' if len(af) > 8 else ''}）")
+    rows = []
+    for lc in m.load_cases():
+        r = res[lc]
+        s = np.sum([v for v in r.reactions.values()], axis=0) if r.reactions else np.zeros(6)
+        rows.append({"lc": lc, "sum": list(map(float, s))})
+    return {"messages": lines, "reaction_sums": rows}
 
 
 def modal_result(m: Model, num):
@@ -216,7 +285,22 @@ def modal_result(m: Model, num):
     return {"modes": out}
 
 
+def _set_model(m, path=None, report=None, keep_history=False):
+    from .project import adopt, History
+    STATE["model"] = adopt(m)
+    STATE["path"] = path
+    STATE["report"] = report
+    STATE["results"] = None
+    if not keep_history:
+        STATE["hist"] = History()
+
+
+DOCS = os.path.join(os.path.expanduser("~"), "Documents", "framesolver")
+
+
 def make_handler():
+    from . import project as P
+
     class H(BaseHTTPRequestHandler):
         def _send(self, code, obj=None, raw=None, ctype="application/json"):
             if raw is None:
@@ -224,6 +308,7 @@ def make_handler():
             self.send_response(code)
             self.send_header("Content-Type", ctype + ("; charset=utf-8" if "json" in ctype or "html" in ctype or "javascript" in ctype or "css" in ctype else ""))
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -240,37 +325,97 @@ def make_handler():
                      ".css": "text/css"}.get(ext, "application/octet-stream")
             self._send(200, raw=open(path, "rb").read(), ctype=ctype)
 
+        def _geo(self, extra=None):
+            return self._send(200, model_geometry(STATE["model"]) | {"report": STATE["report"]} | (extra or {}))
+
         def do_GET(self):
             p = self.path.split("?")[0]
             if p == "/api/files":
-                return self._send(200, {"files": [f for f in SAMPLE_MGT if os.path.exists(f)]})
+                return self._send(200, {"files": [f for f in SAMPLE_MGT if os.path.exists(f)],
+                                        "docs": DOCS})
             if p == "/":
                 return self._static("index.html")
             if p == "/api/model":
-                if STATE["model"] is None:
-                    STATE["model"] = demo_model(); STATE["name"] = STATE["model"].name
-                return self._send(200, model_geometry(STATE["model"]) | {"report": STATE["report"]})
+                with LOCK:
+                    if STATE["model"] is None:
+                        _set_model(demo_model())
+                    return self._geo()
+            if p == "/api/matdb":
+                return self._send(200, {"materials": P.material_db()})
+            if p == "/api/export":
+                raw = json.dumps(P.to_dict(STATE["model"]), ensure_ascii=False, indent=1).encode("utf-8")
+                return self._send(200, raw=raw, ctype="application/json")
             return self._static(p)
 
         def do_POST(self):
+            with LOCK:
+                return self._post()
+
+        def _post(self):
             p = self.path.split("?")[0]
             try:
                 body = self._body()
+                if p == "/api/current":
+                    if STATE["model"] is None:
+                        _set_model(demo_simple_beam())
+                    return self._geo()
                 if p == "/api/demo":
-                    name = body.get("name", "simplebeam")
-                    STATE["model"] = DEMOS.get(name, demo_model)(); STATE["report"] = None
-                    return self._send(200, model_geometry(STATE["model"]))
+                    _set_model(DEMOS.get(body.get("name", "simplebeam"), demo_model)())
+                    return self._geo()
+                if p == "/api/new":
+                    m = Model(body.get("name") or "無題")
+                    P.apply(m, "material_set", {"name": "SN400B", "E": 205000.0, "nu": 0.3, "density": 7.85e-9})
+                    _set_model(m)
+                    return self._geo({"message": "新規プロジェクト（材料 SN400B を用意しました）"})
                 if p == "/api/open":
-                    from .mgt_bridge import model_from_mgt
-                    m, rep = model_from_mgt(body["path"], strict=False)
-                    rep = {k: (list(v) if isinstance(v, (set,)) else v) for k, v in rep.items()}
-                    STATE["model"] = m; STATE["report"] = rep
-                    return self._send(200, model_geometry(m) | {"report": rep})
+                    path = body["path"].strip().strip('"')
+                    if path.lower().endswith(".mgt"):
+                        from .mgt_bridge import model_from_mgt
+                        m, rep = model_from_mgt(path, strict=False)
+                        rep = {k: (list(v) if isinstance(v, (set,)) else v) for k, v in rep.items()}
+                        _set_model(m, None, rep)
+                    else:
+                        _set_model(P.load(path), path)
+                    return self._geo()
+                if p == "/api/open_content":
+                    _set_model(P.from_dict(json.loads(body["content"])), None)
+                    return self._geo()
+                if p == "/api/save":
+                    path = (body.get("path") or STATE.get("path") or "").strip().strip('"')
+                    if not path:
+                        raise ValueError("保存先を入れてください")
+                    if not path.lower().endswith(".fsj"):
+                        path += ".fsj"
+                    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                    if os.path.exists(path) and path != STATE.get("path") and not body.get("overwrite"):
+                        return self._send(409, {"message": f"{path} は既にあります。上書きしますか？", "exists": True})
+                    P.save(STATE["model"], path); STATE["path"] = path
+                    return self._geo({"message": f"保存しました: {path}"})
+                if p == "/api/cmd":
+                    m = STATE["model"]
+                    STATE["hist"].push(m)
+                    try:
+                        msg = P.apply(m, body["op"], body.get("args", {}))
+                    except Exception:
+                        STATE["model"] = STATE["hist"].back(m); STATE["hist"].redo.clear()
+                        raise
+                    had = STATE.get("results") is not None
+                    STATE["results"] = None
+                    if had:
+                        msg += "（モデルを変更したので解析結果を削除しました）"
+                    return self._geo({"message": msg})
+                if p in ("/api/undo", "/api/redo"):
+                    h = STATE["hist"]
+                    m = h.back(STATE["model"]) if p == "/api/undo" else h.forward(STATE["model"])
+                    if m is None:
+                        return self._geo({"message": "これ以上ありません"})
+                    STATE["model"] = m; STATE["results"] = None
+                    return self._geo({"message": "元に戻しました" if p == "/api/undo" else "やり直しました"})
                 if p == "/api/gennx/read":
                     from .gennx import GenNX
                     m, rep = GenNX().read_model()
-                    STATE["model"] = m; STATE["report"] = rep
-                    return self._send(200, model_geometry(m) | {"report": rep})
+                    _set_model(m, None, rep)
+                    return self._geo()
                 if p == "/api/gennx/push":
                     from .gennx import GenNX
                     r = GenNX().push_model(STATE["model"])
@@ -284,6 +429,9 @@ def make_handler():
                     conv = lambda d: {str(k): v for k, v in d.items()}  # noqa: E731
                     return self._send(200, {"disp": conv(r["disp"]), "reactions": conv(r["reactions"]),
                                             "beam": conv(r["beam"]), "heads": r["heads"]})
+                if p == "/api/analyze":
+                    STATE["results"] = None
+                    return self._send(200, analysis_summary())
                 if p == "/api/solve":
                     return self._send(200, static_result(STATE["model"], body["lc"]))
                 if p == "/api/modal":
@@ -291,7 +439,7 @@ def make_handler():
                 return self._send(404, {"message": "unknown api"})
             except Exception as e:  # noqa: BLE001
                 import traceback
-                return self._send(500, {"message": f"{type(e).__name__}: {e}",
+                return self._send(500, {"message": f"{e}" if isinstance(e, (ValueError, KeyError)) else f"{type(e).__name__}: {e}",
                                         "trace": traceback.format_exc()})
 
         def log_message(self, *a):

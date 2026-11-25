@@ -148,8 +148,75 @@ def assemble_K(model: Model):
         for a in range(12):
             for b in range(12):
                 rows.append(d[a]); cols.append(d[b]); vals.append(kg[a, b])
+    for nid, kv in getattr(model, "springs", {}).items():   # 節点バネ支持（全体座標）
+        if nid in index:
+            for i in range(DOF):
+                if kv[i]:
+                    rows.append(index[nid] * DOF + i); cols.append(index[nid] * DOF + i); vals.append(float(kv[i]))
     K = sparse.csr_matrix((vals, (rows, cols)), shape=(n, n))
     return K, elem_cache, order, index, n
+
+
+class System:
+    """境界条件を入れた連立方程式（剛体連結・剛床・自動拘束を含む）。solve と modal で共用。"""
+
+    def __init__(self, model: Model):
+        from scipy import sparse
+        from .constraints import build_mpc, transform
+        if not model.elements:
+            raise ValueError("要素がありません（材料・断面が読めず全要素が除外された可能性）")
+        K, elem_cache, order, index, n = assemble_K(model)
+        fixed = fixed_mask(model, order, index, n)
+        rel, nv, info = build_mpc(model, order, index, n, fixed)
+        ntot = n + nv
+        if nv:
+            K = sparse.block_diag([K, sparse.csr_matrix((nv, nv))]).tocsr()
+        T, kept = transform(rel, ntot)
+        Kr = (T.T @ K @ T).tocsr()
+        fixed_full = np.concatenate([fixed, np.zeros(nv, bool)])
+        fixed_r = fixed_full[kept].copy()
+        # 剛性ゼロの自由度（どこにもつながらない）を自動拘束
+        diag = np.abs(Kr.diagonal())
+        dmax = diag.max() if len(diag) else 1.0
+        zero = (~fixed_r) & (diag <= 1e-12 * max(dmax, 1e-300))
+        auto_nodes = {}
+        inv = {i: nid for nid, i in index.items()}
+        for c in np.where(zero)[0]:
+            d = kept[c]
+            if d < n:
+                auto_nodes.setdefault(inv[d // DOF], []).append("DX DY DZ RX RY RZ".split()[d % DOF])
+        fixed_r |= zero
+        self.model, self.K, self.elem_cache, self.order, self.index = model, K, elem_cache, order, index
+        self.n, self.nv, self.ntot, self.T, self.kept, self.Kr = n, nv, ntot, T, kept, Kr
+        self.fixed = fixed
+        self.fixed_r = fixed_r
+        self.free_r = np.where(~fixed_r)[0]
+        self.info = dict(info, auto_fixed=auto_nodes)
+        self._lu = None
+
+    def lu(self):
+        from scipy.sparse.linalg import splu
+        if self._lu is None and len(self.free_r):
+            Kff = self.Kr[self.free_r][:, self.free_r].tocsc()
+            try:
+                self._lu = splu(Kff)
+            except RuntimeError:
+                raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）") from None
+        return self._lu
+
+    def solve_u(self, F):
+        """F: 実節点の荷重 (n)。戻り値 u (n)。"""
+        Ff = np.concatenate([F, np.zeros(self.nv)])
+        Fr = self.T.T @ Ff
+        ur = np.zeros(self.Kr.shape[0])
+        lu = self.lu()
+        if lu is not None:
+            ur[self.free_r] = lu.solve(Fr[self.free_r])
+            # 不安定（機構）の検出: 残差が大きい、または変位が非現実的に大きい
+            res = self.Kr[self.free_r][:, self.free_r] @ ur[self.free_r] - Fr[self.free_r]
+            if not np.all(np.isfinite(ur)) or np.linalg.norm(res) > 1e-6 * max(np.linalg.norm(Fr), 1e-9) + 1e-9:
+                raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）")
+        return (self.T @ ur)[:self.n]
 
 
 def fixed_mask(model: Model, order, index, n):
@@ -161,13 +228,19 @@ def fixed_mask(model: Model, order, index, n):
     return fixed
 
 
-def element_loads(model: Model, lc):
+def element_loads(model: Model, lc, include_selfweight=True):
     """荷重ケース lc の梁荷重（自重を含む）を {elem_id: [BeamLoad...]} で返す。"""
     from .core import BeamLoad
     out = {}
     for bl in model.beam_loads:
         if bl.lc == lc:
             out.setdefault(bl.elem_id, []).append(bl)
+    if getattr(model, "floor_loads", None):
+        from .floorload import floor_beam_loads
+        for bl in floor_beam_loads(model).get(lc, []):
+            out.setdefault(bl.elem_id, []).append(bl)
+    if not include_selfweight:
+        return out
     sw = model.selfweight.get(lc)
     if sw is None and model.gravity is not None and model.gravity[0] == lc:
         sw = tuple(model.gravity[1])
@@ -182,25 +255,12 @@ def element_loads(model: Model, lc):
 
 def solve(model: Model, load_cases=None):
     """静的解析。load_cases に組合せ名を入れると、構成する荷重ケースを解いて重ね合わせる。"""
-    from scipy.sparse.linalg import spsolve
     from .core import local_axes
-    K, elem_cache, order, index, n = assemble_K(model)
+    sysm = System(model)
+    K, elem_cache, order, index, n = sysm.K, sysm.elem_cache, sysm.order, sysm.index, sysm.n
+    springs = getattr(model, "springs", {})
 
-    fixed = fixed_mask(model, order, index, n)
-    free = ~fixed
-    free_idx = np.where(free)[0]
-    from scipy.sparse.linalg import splu
-    if not model.elements:
-        raise ValueError("要素がありません（材料・断面が読めず全要素が除外された可能性）")
-    lu = None
-    if len(free_idx):          # 自由度ゼロ（全拘束）なら変位 0、部材力は固定端力のみ
-        Kff = K[free_idx][:, free_idx].tocsc()
-        try:
-            lu = splu(Kff)
-        except RuntimeError:
-            raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）") from None
-
-    req = list(load_cases or model.load_cases())
+    req = list(load_cases or (model.load_cases() + list(model.combos)))
     basic = []
     for name in req:
         lcs = model.combo_terms(name) if name in model.combos else {name: 1.0}
@@ -234,13 +294,20 @@ def solve(model: Model, load_cases=None):
                 [index[e.n2] * DOF + i for i in range(DOF)]
             F[d] -= T.T @ fc
 
-        u = np.zeros(n)
-        if lu is not None:
-            u[free_idx] = lu.solve(F[free_idx])
-        R = K @ u - F
+        u = sysm.solve_u(F)
+        R = (K[:n, :n] @ u - F)
         disp = {nid: u[index[nid] * DOF: index[nid] * DOF + DOF] for nid in order}
-        reactions = {nid: R[index[nid] * DOF: index[nid] * DOF + DOF]
-                     for nid in order if any(model.supports.get(nid, [False] * 6))}
+        reactions = {}
+        for nid in order:
+            sup = model.supports.get(nid, [False] * 6)
+            kv = springs.get(nid)
+            if not any(sup) and kv is None:
+                continue
+            b = index[nid] * DOF
+            r = np.where(sup, R[b:b + DOF], 0.0)
+            if kv is not None:                     # バネ反力 = -k u（構造に働く力）
+                r = r + np.where(sup, 0.0, -np.asarray(kv) * u[b:b + DOF])
+            reactions[nid] = r
         mf, md = {}, {}
         for e in model.elements.values():
             k, T, L, _, k_raw = elem_cache[e.id]
@@ -252,12 +319,14 @@ def solve(model: Model, load_cases=None):
             f_local = k_raw @ md[e.id] + fef_raw.get(e.id, np.zeros(12))
             mf[e.id] = (f_local[:6], f_local[6:])
         base_res[lc] = Result(lc, order, disp, reactions, mf, md)
+        base_res[lc].info = sysm.info
 
     results = {}
     for name in req:
         if name in model.combos:
             parts = [(base_res[lc], f) for lc, f in model.combo_terms(name).items()]
             results[name] = Result.combine(name, parts)
+            results[name].info = sysm.info
         else:
             results[name] = base_res[name]
     return results

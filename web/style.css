@@ -84,3 +84,56 @@ td.good { color: #166534; }
 #statusbar .grow { flex: 1; }
 #statusbar select { font-size: 11.5px; padding: 1px 4px; }
 .warn { color: #b45309; }
+
+/* ---- 編集（Gen NX 風の入力ダイアログ・選択） ---- */
+#ribbon { overflow-x: auto; overflow-y: hidden; }
+.qbtn { background: transparent; border: 0; color: #d8d8d8; cursor: pointer; font-size: 14px; padding: 0 4px; }
+.qbtn:hover { color: #fff; } .qbtn:disabled { color: #666; cursor: default; }
+.ltabs { display: flex; gap: 2px; padding: 0 4px !important; }
+.ltab { background: transparent; color: #cfd2d8; border: 0; padding: 4px 10px; cursor: pointer; font-size: 11.5px; }
+.ltab.sel { background: #e9eaec; color: #111; font-weight: 600; }
+#left { display: flex; flex-direction: column; }
+#tree { flex: 1; overflow: auto; }
+#dlg { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #f4f5f7; }
+.dtitle { background: #c9d6ea; padding: 5px 8px; font-weight: 700; border-bottom: 1px solid #aab6c8; }
+#dlgBody { flex: 1; overflow: auto; padding: 6px 8px; }
+#dlgBtns { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid #c8cacd; background: #e9eaec; }
+.dbtn { flex: 1; padding: 5px; border: 1px solid #9aa3ae; border-radius: 3px; background: #fff; cursor: pointer; font-size: 12px; }
+.dbtn.pri { background: #2f6fd6; color: #fff; border-color: #2f6fd6; font-weight: 600; }
+.dbtn:hover { filter: brightness(0.95); }
+.fs { border: 1px solid #c3c8cf; border-radius: 3px; padding: 4px 6px 6px; margin: 0 0 8px; background: #fff; }
+.fs > .lg { font-weight: 700; color: #1f3d6e; margin-bottom: 3px; font-size: 11.5px; }
+.fr { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
+.fr > label.k { width: 84px; flex: none; color: #333; }
+.fr input[type=text], .fr input[type=number], .fr select { flex: 1; min-width: 0; font-size: 12px; padding: 2px 4px; border: 1px solid #b8bec6; border-radius: 2px; }
+.fr input.n { width: 70px; flex: 1; }
+.fr .u { color: #666; font-size: 11px; min-width: 34px; }
+.fr .sb { font-size: 11px; padding: 2px 6px; border: 1px solid #9aa3ae; background: #f4f5f7; border-radius: 2px; cursor: pointer; white-space: nowrap; }
+.dofs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin: 3px 0; }
+.dofs label { display: flex; flex-direction: column; align-items: center; font-size: 11px; background: #eef1f5; border: 1px solid #d0d5dc; padding: 2px 0; cursor: pointer; }
+.btnrow { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.btnrow button { font-size: 11px; padding: 2px 7px; border: 1px solid #9aa3ae; background: #f4f5f7; border-radius: 2px; cursor: pointer; }
+.hint { color: #555; font-size: 11px; line-height: 1.5; margin: 4px 0; }
+.lst { max-height: 170px; overflow: auto; border: 1px solid #c3c8cf; background: #fff; margin: 4px 0; }
+.lst table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.lst th { background: #dfe3e8; position: sticky; top: 0; padding: 2px 4px; font-weight: 600; }
+.lst td { border-top: 1px solid #e3e6ea; padding: 2px 4px; white-space: nowrap; }
+.lst tr.on td { background: #cfe0fb; }
+.lst tr:hover td { background: #eaf1fb; cursor: pointer; }
+.lst input { width: 100%; font-size: 11px; border: 1px solid #c3c8cf; }
+#selbar { margin-left: auto; display: flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; }
+#selbar input { width: 110px; font-size: 11px; padding: 1px 3px; }
+.sbtn { font-size: 11px; padding: 1px 6px; border: 1px solid #9aa3ae; background: #fff; border-radius: 2px; cursor: pointer; }
+#selInfo { font-weight: 600; color: #b3261e; margin-right: 4px; }
+#selRect { position: absolute; border: 1px dashed #d4202c; background: rgba(212, 32, 44, 0.06); z-index: 4; pointer-events: none; }
+#pickHint { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 4; background: #fff7d6; border: 1px solid #e0b100; padding: 3px 10px; font-size: 12px; }
+.lb-sup { pointer-events: none; }
+.lb-sup svg { display: block; }
+.lb-bnd { color: #7c3aed; font-weight: 600; }
+.lb-floor { color: #b45309; background: rgba(255, 247, 214, 0.85); }
+.lb-sec { color: #334155; font-weight: 400; }
+.modechip { padding: 0 8px; border-radius: 8px; font-weight: 600; }
+.modechip.pre { background: #dbe7fb; color: #1f3d6e; }
+.modechip.post { background: #fde2e1; color: #9b1c1c; }
+.chk2 { display: inline-flex; align-items: center; gap: 3px; margin: 2px 6px 2px 0; cursor: pointer; }
+.warn button { font-size: 11px; }

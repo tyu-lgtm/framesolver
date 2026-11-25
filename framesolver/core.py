@@ -24,6 +24,25 @@ class Model:
         self.selfweight = {}   # lc -> (fx, fy, fz) 自重の係数（MIDAS SELFWEIGHT と同じ。鉛直下向きは (0,0,-1)）
         self.combos = {}       # 組合せ名 -> [(荷重ケース名 or 組合せ名, 係数), ...]
         self.nodal_masses = {}  # node_id -> np.array(3)  並進質量（固有値解析用）
+        # ---- Gen NX 相当の入力（境界・層・床荷重・質量）----
+        self.springs = {}       # node_id -> np.array(6)  節点バネ支持 SDx..SRz（全体座標）
+        self.rigid_links = []   # [{"master": id, "slaves": [ids], "dofs": "111111"}] 剛体連結
+        self.stories = []       # [{"name": "2F", "level": z, "rigid": True}] 層（剛床）
+        self.floor_types = {}   # 名前 -> {"desc": "", "items": [[荷重ケース, q], ...]}  q: 力/長さ²、方向成分の符号付き
+        self.floor_loads = []   # [{"type", "nodes": [角の節点], "dist": 1|2, "angle": A1, "dir": "GZ",
+        #                          "proj": False, "exclude_inner": False, "desc": ""}]
+        self.case_defs = {}     # 荷重ケース名 -> {"type": "D", "desc": ""}（定義順）
+        self.combo_types = {}   # 組合せ名 -> "ADD"
+        self.material_names = {}
+        self.section_names = {}
+        self.section_shapes = {}
+        self.selfweight_mass = True   # 自重を質量に変換（X, Y, Z）
+        self.load_mass = {"items": [], "dirs": [True, True, False]}  # 荷重を質量に変換 [(lc, 係数)]
+        self._floor_cache = None
+
+    def invalidate(self):
+        """モデルを書き換えたあとに呼ぶ（床荷重の分配結果などのキャッシュを捨てる）。"""
+        self._floor_cache = None
 
     # ---- 組み立て ----
     def add_node(self, nid, x, y, z):
@@ -47,7 +66,8 @@ class Model:
         """dofs: 長さ 6 の True/False、または '111000' のような文字列"""
         if isinstance(dofs, str):
             dofs = [c == "1" for c in dofs]
-        self.supports[int(node_id)] = [bool(b) for b in dofs]
+        flags = [bool(b) for b in dofs][:6]          # Gen NX の 7 番目（反りねじり Rw）は使わない
+        self.supports[int(node_id)] = flags + [False] * (6 - len(flags))
 
     def add_nodal_mass(self, node_id, mx, my=None, mz=None):
         """節点の並進質量。my, mz 省略で等方（3方向同じ）。"""
@@ -77,12 +97,40 @@ class Model:
         """items: [(荷重ケース or 組合せ名, 係数), ...]。結果の線形重ね合わせ。"""
         self.combos[name] = [(str(c), float(f)) for c, f in items]
 
+    def add_spring(self, node_id, k):
+        """節点バネ支持。k: 長さ 6（SDx, SDy, SDz, SRx, SRy, SRz、全体座標）。"""
+        self.springs[int(node_id)] = np.array(k, float)
+
+    def add_rigid_link(self, master, slaves, dofs="111111"):
+        self.rigid_links.append({"master": int(master), "slaves": [int(s) for s in slaves],
+                                 "dofs": str(dofs)})
+
+    def add_story(self, name, level, rigid=True):
+        self.stories.append({"name": str(name), "level": float(level), "rigid": bool(rigid)})
+        self.stories.sort(key=lambda s: s["level"])
+
+    def add_floor_type(self, name, items, desc=""):
+        """床荷重タイプ。items: [(荷重ケース, q)]。q は方向成分の符号付き（GZ で重力なら負）。"""
+        self.floor_types[str(name)] = {"desc": desc, "items": [[str(c), float(q)] for c, q in items]}
+
+    def add_floor_load(self, ftype, nodes, dist=2, angle=0.0, direction="GZ", proj=False,
+                       exclude_inner=False, desc=""):
+        self.floor_loads.append({"type": str(ftype), "nodes": [int(n) for n in nodes],
+                                 "dist": int(dist), "angle": float(angle), "dir": direction,
+                                 "proj": bool(proj), "exclude_inner": bool(exclude_inner),
+                                 "desc": desc})
+        self.invalidate()
+
     def load_cases(self):
         lcs = {lc for lc, _ in self.nodal_loads} | {b.lc for b in self.beam_loads}
         if self.gravity is not None:
             lcs.add(self.gravity[0])
         lcs |= set(self.selfweight)
-        return sorted(lcs)
+        for ft in self.floor_types.values():
+            lcs |= {c for c, _ in ft["items"]}
+        defined = list(self.case_defs) + [c for c in getattr(self, "defined_cases", []) or []
+                                          if c not in self.case_defs]
+        return defined + sorted(lcs - set(defined))
 
     def combo_terms(self, name, factor=1.0, _depth=0):
         """組合せを荷重ケースの係数 {lc: 係数} に展開する（入れ子の組合せも可）。"""
