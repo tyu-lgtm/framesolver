@@ -111,6 +111,18 @@ close(abs(r.displacement(2)[2]), 5 * w * span ** 4 / (384 * E * I), msg="単純�
 # 中央モーメント: 要素1の j 端モーメント Mz
 close(abs(r.member_force(1)[1][5]), w * span ** 2 / 8, msg="単純梁 中央モーメント")
 
+# 5b. 単純梁＋中央集中荷重 P: 中央たわみ PL³/48EI、反力 P/2、中央 M=PL/4
+Pb, Lb = 10000.0, 6000.0
+m = Model()
+m.add_node(1, 0, 0, 0); m.add_node(2, Lb / 2, 0, 0); m.add_node(3, Lb, 0, 0)
+m.add_material(1, E, nu); m.add_section(1, A, I, I, J)
+m.add_element(1, 1, 2, 1, 1, "BEAM"); m.add_element(2, 2, 3, 1, 1, "BEAM")
+m.set_support(1, "111101"); m.set_support(3, "011101")
+m.add_nodal_load("P", 2, fz=-Pb)
+rp = solve(m)["P"]
+close(abs(rp.displacement(2)[2]), Pb * Lb ** 3 / (48 * E * I), msg="単純梁 集中荷重 中央たわみ PL³/48EI")
+close(rp.reaction(1)[2], Pb / 2, msg="単純梁 集中荷重 反力 P/2")
+
 # 6. 全体の釣り合い（反力合計 = 荷重合計）
 total_r = sum(r.reaction(n)[2] for n in (1, 3))
 close(total_r, w * span, msg="鉛直反力の総和 = 全荷重")

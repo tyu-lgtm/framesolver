@@ -28,7 +28,7 @@ function init() {
   renderer.domElement.addEventListener("click", onClick);
   animate();
   bindUI();
-  loadModel("/api/model", null);
+  loadModel("/api/demo", { name: "simplebeam" });
 }
 
 function onResize() {
@@ -237,17 +237,53 @@ function animate() {
   controls.update(); renderer.render(scene, camera);
 }
 
+let resTab = "disp";
+function fmt(v, d) { return (v === 0 ? 0 : v).toFixed(d === undefined ? 3 : d); }
+
+function renderResults() {
+  const body = $("resBody");
+  if (!stat && !modal) { body.innerHTML = "<div class='muted'>解析するとここに数値が出ます。</div>"; return; }
+  if (resTab === "disp" && stat) {
+    let h = "<table><tr><th>節点</th><th>DX</th><th>DY</th><th>DZ</th><th>RX</th><th>RY</th><th>RZ</th></tr>";
+    for (const n in stat.disp) { const d = stat.disp[n];
+      h += `<tr><td>${n}</td>` + d.map((v, i) => `<td>${i < 3 ? fmt(v, 4) : v.toExponential(2)}</td>`).join("") + "</tr>"; }
+    body.innerHTML = h + "</table><div class='muted'>並進 DX,DY,DZ は mm、回転 RX,RY,RZ は rad</div>";
+  } else if (resTab === "react" && stat) {
+    let h = "<table><tr><th>節点</th><th>FX</th><th>FY</th><th>FZ</th><th>MX</th><th>MY</th><th>MZ</th></tr>";
+    for (const n in stat.reactions) { const d = stat.reactions[n];
+      h += `<tr><td>${n}</td>` + d.map(v => `<td>${fmt(v, 1)}</td>`).join("") + "</tr>"; }
+    body.innerHTML = h + "</table><div class='muted'>力 N、モーメント N·mm</div>";
+  } else if (resTab === "force" && stat) {
+    const mx = a => Math.max(...a.map(Math.abs));
+    let h = "<table><tr><th>要素</th><th>N最大</th><th>Qy最大</th><th>Qz最大</th><th>My最大</th><th>Mz最大</th><th>σ最大</th><th>τ最大</th></tr>";
+    for (const eid in stat.diagrams) { const d = stat.diagrams[eid];
+      h += `<tr><td>${eid}</td><td>${fmt(mx(d.N), 1)}</td><td>${fmt(mx(d.Qy), 1)}</td><td>${fmt(mx(d.Qz), 1)}</td>`
+        + `<td>${fmt(mx(d.My), 0)}</td><td>${fmt(mx(d.Mz), 0)}</td>`
+        + `<td>${d.has_stress ? fmt(mx(d.sigma), 1) : "—"}</td><td>${d.has_stress ? fmt(mx(d.tau), 2) : "—"}</td></tr>`; }
+    body.innerHTML = h + "</table><div class='muted'>N·Q は N、M は N·mm、σ·τ は N/mm²（各部材の最大絶対値）</div>";
+  } else if (modal) {
+    let h = "<table><tr><th>モード</th><th>周期T[s]</th><th>振動数[Hz]</th><th>有効質量X</th><th>Y</th><th>Z</th></tr>";
+    modal.modes.forEach(m => h += `<tr><td>${m.mode}</td><td>${fmt(m.T, 4)}</td><td>${fmt(m.f, 3)}</td><td>${fmt(m.massX * 100, 1)}%</td><td>${fmt(m.massY * 100, 1)}%</td><td>${fmt(m.massZ * 100, 1)}%</td></tr>`);
+    body.innerHTML = h + "</table>";
+  } else body.innerHTML = "<div class='muted'>この表は静的解析後に出ます。</div>";
+}
+
 function bindUI() {
-  $("btnDemo").onclick = () => loadModel("/api/demo", {});
+  $("btnDemo").onclick = () => loadModel("/api/demo", { name: $("demoSelect").value });
+  $("btnTable").onclick = () => { $("results").classList.toggle("hidden"); renderResults(); onResize(); };
+  $("resClose").onclick = () => { $("results").classList.add("hidden"); onResize(); };
+  document.querySelectorAll("#resTabs .tab").forEach(t => t.onclick = () => {
+    resTab = t.dataset.t; document.querySelectorAll("#resTabs .tab").forEach(x => x.classList.toggle("sel", x === t)); renderResults();
+  });
   $("btnOpen").onclick = () => { const p = $("mgtPath").value.trim(); if (p) loadModel("/api/open", { path: p }); };
   $("btnSolve").onclick = async () => {
     try { stat = await post("/api/solve", { lc: $("lcSelect").value }); modal = null;
-      $("solveInfo").textContent = `解析完了: ${stat.lc}`; drawModel(); drawDeformed(); }
+      $("solveInfo").textContent = `解析完了: ${stat.lc}`; drawModel(); drawDeformed(); renderResults(); }
     catch (e) { alert("解析失敗: " + e.message); }
   };
   $("btnModal").onclick = async () => {
     try { modal = await post("/api/modal", { num: parseInt($("numModes").value) }); stat = null; curMode = 0;
-      renderModes(); drawModel(); drawDeformed(); }
+      renderModes(); drawModel(); drawDeformed(); renderResults(); }
     catch (e) { alert("固有値解析失敗: " + e.message); }
   };
   $("modeSelect").onchange = () => { curMode = parseInt($("modeSelect").value); highlightMode(); drawDeformed(); };

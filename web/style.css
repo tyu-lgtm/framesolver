@@ -28,3 +28,18 @@ th, td { border: 1px solid #333b4a; padding: 3px 5px; text-align: right; }
 th { color: #9aa4b2; }
 tr.sel { background: #2f80ed44; }
 #pick { margin-top: 12px; padding: 8px; background: #11151d; border-radius: 6px; min-height: 20px; }
+
+#results {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 38%;
+  background: #161a23; border-top: 2px solid #2f80ed; display: flex; flex-direction: column;
+}
+#results.hidden { display: none; }
+#resTabs { display: flex; gap: 4px; padding: 6px 8px; background: #1f2430; align-items: center; }
+#resTabs .tab { width: auto; background: #2a3140; margin: 0; padding: 5px 12px; }
+#resTabs .tab.sel { background: #2f80ed; }
+#resClose { width: auto; margin: 0 0 0 auto; background: #44363c; padding: 4px 10px; }
+#resBody { overflow: auto; padding: 4px 8px; }
+#resBody table { width: auto; min-width: 60%; }
+#resBody th { position: sticky; top: 0; background: #1f2430; }
+#resBody td, #resBody th { white-space: nowrap; }
+#resBody tr:hover td { background: #2f80ed22; }

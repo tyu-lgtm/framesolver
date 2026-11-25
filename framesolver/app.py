@@ -64,6 +64,30 @@ def demo_model():
     return m
 
 
+def demo_simple_beam():
+    """単純梁＋中央集中荷重（いちばん簡単な例）。単位 N, mm。
+    理論: 中央たわみ PL³/48EI、中央 M=PL/4、各反力 P/2。
+    """
+    from .section_props import h_section
+    m = Model("単純梁（中央集中荷重 P=10kN）")
+    Lb, P = 6000.0, 10000.0
+    m.add_node(1, 0, 0, 0)
+    m.add_node(2, Lb / 2, 0, 0)
+    m.add_node(3, Lb, 0, 0)
+    m.add_material(1, 205000, 0.3)
+    hp = h_section(400, 200, 8, 13)            # H-400x200x8x13
+    m.add_section(1, hp.A, hp.Iy, hp.Iz, hp.J, Zy=hp.Zy, Zz=hp.Zz)
+    m.add_element(1, 1, 2, 1, 1, "BEAM")
+    m.add_element(2, 2, 3, 1, 1, "BEAM")
+    m.set_support(1, "111101")                 # ピン（Ry 自由）
+    m.set_support(3, "011101")                 # ローラー（Dx, Ry 自由）
+    m.add_nodal_load("P", 2, fz=-P)            # 中央に下向き集中荷重
+    return m
+
+
+DEMOS = {"frame": demo_model, "simplebeam": demo_simple_beam}
+
+
 def model_geometry(m: Model):
     return {
         "name": m.name,
@@ -143,7 +167,8 @@ def make_handler():
             try:
                 body = self._body()
                 if p == "/api/demo":
-                    STATE["model"] = demo_model(); STATE["report"] = None
+                    name = body.get("name", "frame")
+                    STATE["model"] = DEMOS.get(name, demo_model)(); STATE["report"] = None
                     return self._send(200, model_geometry(STATE["model"]))
                 if p == "/api/open":
                     from .mgt_bridge import model_from_mgt

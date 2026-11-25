@@ -13,10 +13,16 @@
 
   <section>
     <h2>モデル</h2>
-    <button id="btnDemo">デモモデル</button>
+    <div class="row">
+      <select id="demoSelect">
+        <option value="simplebeam">単純梁（中央集中荷重）</option>
+        <option value="frame">2層ラーメン</option>
+      </select>
+      <button id="btnDemo" style="width:auto">読込</button>
+    </div>
     <div class="row">
       <input id="mgtPath" type="text" placeholder="model.mgt のフルパス">
-      <button id="btnOpen">開く</button>
+      <button id="btnOpen" style="width:auto">開く</button>
     </div>
     <div class="muted" id="modelInfo"></div>
   </section>
@@ -28,6 +34,7 @@
       <select id="lcSelect"></select>
     </div>
     <button id="btnSolve">解析する</button>
+    <button id="btnTable" style="background:#3a4252">数値表 ▦</button>
     <label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形図</label>
     <label class="chk"><input type="checkbox" id="chkReactions" checked> 反力</label>
     <div class="row"><label>変形倍率</label>
@@ -69,7 +76,17 @@
 
   <div id="pick" class="muted"></div>
 </div>
-<div id="view"></div>
+<div id="view">
+  <div id="results" class="hidden">
+    <div id="resTabs">
+      <button class="tab sel" data-t="disp">変位</button>
+      <button class="tab" data-t="react">反力</button>
+      <button class="tab" data-t="force">部材力・応力度</button>
+      <button id="resClose">×</button>
+    </div>
+    <div id="resBody"></div>
+  </div>
+</div>
 
 <script src="/lib/three.min.js"></script>
 <script src="/lib/OrbitControls.js"></script>
