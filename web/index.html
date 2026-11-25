@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>framesolver — 構造解析</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="sidebar">
+  <h1>framesolver</h1>
+  <div class="muted" id="modelName">モデル: —</div>
+
+  <section>
+    <h2>モデル</h2>
+    <button id="btnDemo">デモモデル</button>
+    <div class="row">
+      <input id="mgtPath" type="text" placeholder="model.mgt のフルパス">
+      <button id="btnOpen">開く</button>
+    </div>
+    <div class="muted" id="modelInfo"></div>
+  </section>
+
+  <section>
+    <h2>静的解析</h2>
+    <div class="row">
+      <label>荷重ケース</label>
+      <select id="lcSelect"></select>
+    </div>
+    <button id="btnSolve">解析する</button>
+    <label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形図</label>
+    <label class="chk"><input type="checkbox" id="chkReactions" checked> 反力</label>
+    <div class="row"><label>変形倍率</label>
+      <input id="scale" type="range" min="0" max="500" value="50"><span id="scaleVal">50</span>
+    </div>
+    <div class="muted" id="solveInfo"></div>
+  </section>
+
+  <section>
+    <h2>固有値解析</h2>
+    <div class="row"><label>モード数</label><input id="numModes" type="number" value="6" min="1" max="30"></div>
+    <button id="btnModal">固有値を求める</button>
+    <select id="modeSelect"></select>
+    <label class="chk"><input type="checkbox" id="chkAnimate" checked> アニメ</label>
+    <table id="modeTable"></table>
+  </section>
+
+  <section>
+    <h2>表示</h2>
+    <label class="chk"><input type="checkbox" id="chkForce"> 軸力で色分け</label>
+    <label class="chk"><input type="checkbox" id="chkNodeIds"> 節点番号</label>
+    <div class="muted">ドラッグ=回転 / ホイール=拡大 / 右ドラッグ=移動</div>
+  </section>
+
+  <div id="pick" class="muted"></div>
+</div>
+<div id="view"></div>
+
+<script src="/lib/three.min.js"></script>
+<script src="/lib/OrbitControls.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
