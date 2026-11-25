@@ -90,9 +90,16 @@ if os.path.exists(SAMPLE):
     ms, rep = model_from_mgt(SAMPLE, strict=False)
     check(len(ms.nodes) == 2369, f"実サンプル 節点 {len(ms.nodes)}")
     check(len(ms.supports) > 0, f"実サンプル 支点 {len(ms.supports)}")
-    check(len(ms.sections) == 9, f"断面名から自動計算 {len(ms.sections)}/12（寸法入りC・L・箱）")
-    check(set(rep["section_name_failed"]) == {31, 33, 99},
-          "寸法が名前に無い3断面(HV1,V1,ダミー)は要・手入力/表")
+    check(len(ms.sections) == 12, f"断面の形状欄から自動計算 {len(ms.sections)}/12")
+    check(not rep["section_name_failed"], "諸元を取れない断面なし")
+    import math as _m
+    s6 = ms.sections[6]      # 名前は C-100x50x20x2.3 だが中身は L 50x4（DB）
+    check(abs(s6.A - (50 * 4 + 46 * 4)) < 1e-6, f"名前と中身が違う断面6は中身(L-50x4)で計算 A={s6.A}")
+    check(abs(ms.sections[31].A - _m.pi * 12 ** 2 / 4) < 1e-6, "丸鋼 SR12（寸法欄）A=πd²/4")
+    check(rep.get("releases", 0) > 2000, f"端部解放 {rep.get('releases')} 件を読込")
+    check(rep.get("partial_fixity", 0) == 229, f"半剛接（固定度）{rep.get('partial_fixity')} 件")
+    check(ms.selfweight.get("DL1") == (0.0, 0.0, -1.0), "自重 DL1 (0,0,-1)")
+    check(set(ms.combos) == {"TL", "TL+EX", "TL+EY"}, f"荷重組合せ {sorted(ms.combos)}")
     print("  実サンプル 要素種別:", rep["element_types"])
     print("  自動計算できた断面:", sorted(ms.sections))
 else:

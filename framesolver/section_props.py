@@ -238,3 +238,46 @@ def auto(name):
     """断面名から Props を計算する。読めなければ ValueError。"""
     shape, dims = parse_name(name)
     return from_name(shape, dims)
+
+
+# ================= Gen NX の SECTION 行（形状コード＋寸法）から =================
+def _db_dims(shape, dbname):
+    """DB 断面名（例 'L 50x4'、'B 50x50x3.2'、'SR 20'、'H 400x200x8/13'）→ 寸法リスト。"""
+    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", dbname)]
+    s = shape.upper()
+    if s == "L" and len(nums) == 2:          # 等辺山形 L 50x4 → 50x50x4
+        nums = [nums[0], nums[0], nums[1]]
+    if s == "B" and len(nums) == 3:          # 角形鋼管 B 50x50x3.2
+        nums = nums + [nums[2]]
+    if s == "CC" and len(nums) == 4:         # C 100x50x20x3.2 → H,B,C,t
+        return nums
+    return nums
+
+
+def from_mgt_section_row(row):
+    """Gen NX の *SECTION 1 行目（DBUSER）から Props。
+    書式: iSEC, TYPE, SNAME, [OFFSET 7 欄], bSD, bWE, SHAPE, 1|2, …
+      1 → DB, DB断面名 / 2 → 寸法 D1, D2, …（形状ごとの順序は Gen NX と同じ）
+    断面名ではなく形状コードと寸法で計算する（名前と中身が違う断面があるため）。"""
+    r = [x.strip() for x in row]
+    if len(r) < 14 or r[1].upper() != "DBUSER":
+        raise ValueError("DBUSER 行ではありません")
+    shape, kind = r[12].upper(), r[13]
+    if kind == "1":
+        dims = _db_dims(shape, r[15] if len(r) > 15 else "")
+        if shape == "CC":
+            return lip_channel(dims[0], dims[1], dims[2], dims[3])
+    else:
+        d = [float(x) if x else 0.0 for x in r[14:24]]
+        if shape == "CC":                    # H, B, t, (r), C
+            return lip_channel(d[0], d[1], d[4], d[2])
+        if shape == "H":                     # H, B1, tw, tf1, B2, tf2
+            return h_section(d[0], d[1], d[2], d[3])
+        if shape == "B":                     # H, B, tw, tf
+            return box(d[0], d[1], d[2], d[3] or d[2])
+        if shape == "L":                     # H, B, tw, tf
+            return angle(d[0], d[1], d[2])
+        if shape == "C":                     # H, B1, tw, tf1
+            return channel(d[0], d[1], d[2], d[3])
+        dims = d
+    return from_name(shape, [x for x in dims if x] if shape in ("SR", "P", "SB") else dims)

@@ -108,8 +108,8 @@ m.add_beam_load("w", 2, -w, "global_z")
 r = solve(m)["w"]
 close(r.reaction(1)[2], w * span / 2, msg="単純梁 反力")
 close(abs(r.displacement(2)[2]), 5 * w * span ** 4 / (384 * E * I), msg="単純梁 中央たわみ")
-# 中央モーメント: 要素1の j 端モーメント Mz
-close(abs(r.member_force(1)[1][5]), w * span ** 2 / 8, msg="単純梁 中央モーメント")
+# 中央モーメント: 鉛直荷重の水平梁は局所 y 軸まわり（My）。要素1の j 端
+close(abs(r.member_force(1)[1][4]), w * span ** 2 / 8, msg="単純梁 中央モーメント My")
 
 # 5b. 単純梁＋中央集中荷重 P: 中央たわみ PL³/48EI、反力 P/2、中央 M=PL/4
 Pb, Lb = 10000.0, 6000.0
@@ -122,6 +122,19 @@ m.add_nodal_load("P", 2, fz=-Pb)
 rp = solve(m)["P"]
 close(abs(rp.displacement(2)[2]), Pb * Lb ** 3 / (48 * E * I), msg="単純梁 集中荷重 中央たわみ PL³/48EI")
 close(rp.reaction(1)[2], Pb / 2, msg="単純梁 集中荷重 反力 P/2")
+
+# 5c. 強軸・弱軸の向き（MIDAS 規約）: 水平梁の鉛直荷重は強軸 Iy、柱の X 荷重も Iy
+Is, Iw = 2.0e8, 1.0e7
+for name, p2, ld, idx in [("水平梁 Z荷重→強軸Iy", (L, 0, 0), {"fz": -P}, 2),
+                          ("水平梁 Y荷重→弱軸Iz", (L, 0, 0), {"fy": P}, 1),
+                          ("柱 X荷重→強軸Iy", (0, 0, L), {"fx": P}, 0),
+                          ("柱 Y荷重→弱軸Iz", (0, 0, L), {"fy": P}, 1)]:
+    m = Model(); m.add_node(1, 0, 0, 0); m.add_node(2, *p2)
+    m.add_material(1, E, nu); m.add_section(1, A, Is, Iw, J)
+    m.add_element(1, 1, 2, 1, 1, "BEAM"); m.set_support(1, "111111")
+    m.add_nodal_load("P", 2, **ld)
+    Iuse = Is if "強軸" in name else Iw
+    close(abs(solve(m)["P"].displacement(2)[idx]), P * L ** 3 / (3 * E * Iuse), msg=f"軸の向き [{name}]")
 
 # 6. 全体の釣り合い（反力合計 = 荷重合計）
 total_r = sum(r.reaction(n)[2] for n in (1, 3))

@@ -15,11 +15,16 @@
     <h2>モデル</h2>
     <div class="row">
       <select id="demoSelect">
-        <option value="simplebeam">単純梁（中央集中荷重）</option>
+        <option value="simplebeam">単純梁 中央集中（節点荷重）</option>
+        <option value="simplebeam_member">単純梁 部材途中の集中</option>
+        <option value="simple_udl">単純梁 等分布</option>
+        <option value="cantilever">片持ち梁 先端集中</option>
+        <option value="fixed_udl">両端固定梁 等分布</option>
         <option value="frame">2層ラーメン</option>
       </select>
       <button id="btnDemo" style="width:auto">読込</button>
     </div>
+    <div class="row"><label>Gen NX</label><select id="fileSelect"><option value="">（MGT を選ぶ）</option></select></div>
     <div class="row">
       <input id="mgtPath" type="text" placeholder="model.mgt のフルパス">
       <button id="btnOpen" style="width:auto">開く</button>
@@ -43,15 +48,37 @@
     <div class="row"><label>応力図</label>
       <select id="diagComp">
         <option value="">なし</option>
-        <option value="Mz">曲げ Mz</option>
-        <option value="My">曲げ My</option>
-        <option value="Qy">せん断 Qy</option>
+        <option value="My" selected>曲げ My（強軸・鉛直荷重）</option>
+        <option value="Mz">曲げ Mz（弱軸・水平荷重）</option>
         <option value="Qz">せん断 Qz</option>
+        <option value="Qy">せん断 Qy</option>
         <option value="N">軸力 N</option>
+        <option value="T">ねじり T</option>
         <option value="sigma">応力度 σ</option>
         <option value="tau">応力度 τ</option>
       </select>
     </div>
+    <h2>画面に数値を出す</h2>
+    <div class="row"><label>変位</label>
+      <select id="dispComp">
+        <option value="">出さない</option>
+        <option value="DZ" selected>DZ（鉛直）</option>
+        <option value="DX">DX</option>
+        <option value="DY">DY</option>
+        <option value="D">合成</option>
+      </select>
+    </div>
+    <label class="chk"><input type="checkbox" id="chkDiagVal" checked> 応力図の値（部材端・最大）</label>
+    <label class="chk"><input type="checkbox" id="chkReactVal" checked> 反力の値</label>
+    <div class="row"><label>大きいモデルは</label>
+      <select id="labelMax">
+        <option value="10">大きい順に 10 個</option>
+        <option value="20" selected>大きい順に 20 個</option>
+        <option value="50">大きい順に 50 個</option>
+        <option value="all">全部</option>
+      </select>
+    </div>
+    <div class="muted">単位: 変位 mm、力 kN、モーメント kN·m。M は引張側に描画。</div>
     <div class="row"><label>図の倍率</label>
       <input id="diagScale" type="range" min="1" max="200" value="40"><span id="diagScaleVal">40</span>
     </div>
@@ -77,6 +104,7 @@
   <div id="pick" class="muted"></div>
 </div>
 <div id="view">
+  <div id="labels"></div>
   <div id="results" class="hidden">
     <div id="resTabs">
       <button class="tab sel" data-t="disp">変位</button>

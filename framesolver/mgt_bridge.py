@@ -15,7 +15,7 @@ if MIDASFILE_ROOT not in sys.path:
     sys.path.insert(0, MIDASFILE_ROOT)
 
 from midasfile import MidasFile  # noqa: E402
-from midasfile.mgt import MgtDocument  # noqa: E402
+from midasfile.mgt import MgtDocument, expand_list  # noqa: E402
 
 from .core import Model  # noqa: E402
 from . import section_props as sp  # noqa: E402
@@ -35,8 +35,13 @@ def auto_sections_from_names(doc: MgtDocument):
         except (ValueError, IndexError):
             continue
         name = row[2].strip() if len(row) > 2 else ""
+        try:   # 形状コード＋寸法の欄を優先（断面名と中身が違うことがある）
+            out[sid] = sp.from_mgt_section_row(row).full_tuple()   # (A, Iy, Iz, J, Zy, Zz)
+            continue
+        except (ValueError, IndexError):
+            pass
         try:
-            out[sid] = sp.auto(name).full_tuple()   # (A, Iy, Iz, J, Zy, Zz)
+            out[sid] = sp.auto(name).full_tuple()
         except ValueError as e:
             failed[sid] = f"{name}: {e}"
     return out, failed
@@ -68,14 +73,17 @@ def parse_materials(doc: MgtDocument):
                 if r[i].strip() == "2":
                     E = _num(r[i + 1])
                     nu = _num(r[i + 2], 0.3)
+                    den = _num(r[i + 4]) if len(r) > i + 4 else 0.0
                     if E > 0:
-                        out[mid] = (E, nu)
+                        out[mid] = (E, nu, den)
                     break
         elif typ in ("STEEL", "CONC"):
-            # 末尾付近に弾性係数（例: ... , NO, 205000）
+            # 末尾付近に弾性係数（例: ... , NO, 205000）。単位体積重量は DB の値
+            #   鋼 7.85 t/m³ → 7.698e-5 N/mm³、コンクリート 24 kN/m³ → 2.4e-5 N/mm³（仮定）
             nums = [_num(x) for x in r if _num(x, 0) > 1000]
             if nums:
-                out[mid] = (max(nums), 0.3)
+                out[mid] = (max(nums), 0.3 if typ == "STEEL" else 0.2,
+                            7.698e-5 if typ == "STEEL" else 2.4e-5)
     return out
 
 
@@ -149,7 +157,16 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
     mf = MidasFile(path)
     doc = mf.doc
     m = Model(name=os.path.basename(path))
-    report = {"missing_material": set(), "missing_section": set(),
+    unit = doc.find("UNIT")
+    fF, fL = 1.0, 1.0
+    if unit and unit.rows:
+        fu, lu = [x.strip().upper() for x in unit.rows[0][:2]]
+        F_TO_N = {"N": 1.0, "KN": 1e3, "KGF": 9.80665, "TONF": 9806.65}
+        L_TO_MM = {"MM": 1.0, "CM": 10.0, "M": 1000.0}
+        if fu not in F_TO_N or lu not in L_TO_MM:
+            raise ValueError(f"単位 {fu}, {lu} は未対応です")
+        fF, fL = F_TO_N[fu], L_TO_MM[lu]
+    report = {"missing_material": set(), "missing_section": set(), "not_reflected": [],
               "skipped_elements": 0, "element_types": {}, "section_name_failed": {}}
 
     mats = dict(parse_materials(doc))
@@ -165,8 +182,10 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
         for k in section_props:
             report["section_name_failed"].pop(int(k), None)
 
-    for mid, (E, nu) in mats.items():
-        m.add_material(mid, E, nu=nu)
+    for mid, v in mats.items():
+        E, nu = v[0], v[1]
+        wd = v[2] if len(v) > 2 else 0.0
+        m.add_material(mid, E, nu=nu, density=wd / 9806.65, weight_density=wd)
     for sid, props in secs.items():
         A, Iy, Iz, J = props[:4]
         Zy, Zz = (props[4], props[5]) if len(props) >= 6 else (0.0, 0.0)
@@ -203,18 +222,17 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
                              fx=it["FX"], fy=it["FY"], fz=it["FZ"],
                              mx=it["MX"], my=it["MY"], mz=it["MZ"])
 
-    for eid, v in mf.get("BMLD")["BMLD"].items():
-        if int(eid) not in m.elements:
-            continue
-        for it in v["ITEMS"]:
-            if it["TYPE"].upper() != "UNILOAD":
-                continue
-            w = it["P"][0]
-            d = {"GX": "global_x", "GY": "global_y", "GZ": "global_z",
-                 "LX": "local_x", "LY": "local_y", "LZ": "local_z"}.get(
-                     it["DIRECTION"].upper(), "global_z")
-            m.add_beam_load(it["LCNAME"], int(eid), w, d, "UNIFORM")
-
+    _read_releases(doc, m, report)
+    for sw in doc.find_all("SELFWEIGHT"):
+        for r in sw.rows:
+            if sw.lc and len(r) >= 3:
+                m.set_selfweight(sw.lc, _num(r[0]), _num(r[1]), _num(r[2]))
+    _read_beam_loads(mf, m, report)
+    _read_combos(doc, m, report)
+    _report_unsupported(doc, m, report)
+    if fF != 1.0 or fL != 1.0:
+        _scale_to_N_mm(m, fF, fL)
+        report["unit_converted"] = f"{unit.rows[0][0].strip()}, {unit.rows[0][1].strip()} → N, mm に換算"
     report["missing_material"] = sorted(report["missing_material"])
     report["missing_section"] = sorted(report["missing_section"])
     if strict and (report["missing_material"] or report["missing_section"]):
@@ -222,3 +240,171 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
             f"諸元が不足: 材料 {report['missing_material']}, 断面 {report['missing_section']}。"
             "section_props / materials で与えてください")
     return m, report
+
+
+DIRS = {"GX": "global_x", "GY": "global_y", "GZ": "global_z",
+        "LX": "local_x", "LY": "local_y", "LZ": "local_z"}
+
+
+def _read_releases(doc, m, report):
+    """FRAME-RLS（部材端の解放）。2 行で 1 件: i 端の FLAG と値、j 端の FLAG と値。"""
+    sec = doc.find("FRAME-RLS")
+    if not sec:
+        return
+    rows = sec.rows
+    n_set = n_partial = 0
+    k = 0
+    while k + 1 < len(rows):
+        r1, r2 = rows[k], rows[k + 1]
+        k += 2
+        flags_i, flags_j = r1[2].strip(), r2[0].strip()
+        vals = [_num(x) for x in r1[3:9]] + [_num(x) for x in r2[1:7]]
+        partial = any(vals)
+        if r1[1].strip().upper() == "YES" and partial:
+            n_partial += 1          # 剛性の値での指定は未対応 → 固定度 0（ピン）
+            vals = [0.0] * 12
+        ri = [c == "1" for c in flags_i.ljust(6, "0")[:6]]
+        rj = [c == "1" for c in flags_j.ljust(6, "0")[:6]]
+        for eid in expand_list(r1[0]):
+            e = m.elements.get(int(eid))
+            if e is None:
+                continue
+            e.release_i = ri if any(ri) else None
+            e.release_j = rj if any(rj) else None
+            if partial and r1[1].strip().upper() != "YES":
+                e.fixity = vals       # 相対値＝固定度 r（0=ピン、1=剛）
+                report["partial_fixity"] = report.get("partial_fixity", 0) + 1
+            n_set += 1
+    report["releases"] = n_set
+    if n_partial:
+        report["not_reflected"].append(f"端部解放の剛性値指定 {n_partial} 件 → ピンとして扱った")
+
+
+def _read_beam_loads(mf, m, report):
+    """BEAMLOAD（CMD=BEAM）: UNILOAD/TRAPLOAD/CONLOAD。距離 D は 1 以下なら相対値とみなす。"""
+    from .core import local_axes
+    skipped, ecc = {}, 0
+    for eid, v in mf.get("BMLD")["BMLD"].items():
+        eid = int(eid)
+        if eid not in m.elements:
+            continue
+        e = m.elements[eid]
+        L = local_axes(m.nodes[e.n1], m.nodes[e.n2])[3]   # モデル単位（後で換算）
+        for it in v["ITEMS"]:
+            t = it["TYPE"].upper()
+            d = DIRS.get(it["DIRECTION"].upper())
+            if d is None:
+                skipped[f"方向 {it['DIRECTION']}"] = skipped.get(f"方向 {it['DIRECTION']}", 0) + 1
+                continue
+            if it.get("USE_ECCEN"):
+                ecc += 1
+            D, P = list(it["D"]), list(it["P"])
+            rel = max(D) <= 1.0 + 1e-9
+            pos = [x * L if rel else x for x in D]
+            proj = bool(it.get("USE_PROJECTION"))
+            lc = it["LCNAME"]
+            if t == "CONLOAD":
+                for a, p in zip(pos, P):
+                    if p:
+                        m.add_beam_load(lc, eid, p, d, "POINT", a=a, projection=proj)
+            elif t in ("UNILOAD", "TRAPLOAD"):
+                # (D1,P1)→(D2,P2)→… を折れ線とみなす（D が増える間だけ）
+                pts = [(pos[0], P[0])]
+                for a, p in zip(pos[1:], P[1:]):
+                    if a <= pts[-1][0] + 1e-9:
+                        break
+                    pts.append((a, p))
+                if t == "UNILOAD" and len(pts) == 1:
+                    pts.append((L, P[0]))
+                for (a1, p1), (a2, p2) in zip(pts[:-1], pts[1:]):
+                    if t == "UNILOAD":
+                        p2 = p1
+                    if abs(a1) < 1e-9 and abs(a2 - L) < 1e-6 and p1 == p2:
+                        m.add_beam_load(lc, eid, p1, d, "UNIFORM", projection=proj)
+                    else:
+                        m.add_beam_load(lc, eid, p1, d, "LINEAR", a=a1, b=a2, w2=p2, projection=proj)
+            else:
+                skipped[t] = skipped.get(t, 0) + 1
+    for k, n in skipped.items():
+        report["not_reflected"].append(f"梁荷重 {k} {n} 件（未対応）")
+    if ecc:
+        report["not_reflected"].append(f"梁荷重の偏心 {ecc} 件 → 偏心なしとして扱った")
+
+
+def _read_combos(doc, m, report):
+    """LOADCOMB: 1 行目 NAME=…、2 行目以降 (ANAL, LCNAME, FACT) の繰り返し。"""
+    sec = doc.find("LOADCOMB")
+    if not sec:
+        return
+    name, items = None, []
+    def flush():
+        if name and items:
+            m.add_combo(name, items)
+    for r in sec.rows:
+        if r and r[0].upper().startswith("NAME="):
+            flush()
+            name, items = r[0].split("=", 1)[1].strip(), []
+            continue
+        vals = [x for x in r if x != ""]
+        for a in range(0, len(vals) - 2, 3):
+            kind, lc, f = vals[a].upper(), vals[a + 1], _num(vals[a + 2])
+            if kind in ("ST", "CB"):
+                items.append((lc, f))
+            else:
+                report["not_reflected"].append(f"組合せ {name} の {kind}:{lc}（静的以外は未対応）")
+    flush()
+
+
+def _report_unsupported(doc, m, report):
+    fl = doc.find("FLOORLOAD")
+    if fl and fl.rows:
+        ft = doc.find("FLOADTYPE")
+        lcs = sorted({r[0] for r in (ft.rows[1::2] if ft else []) if r})
+        report["not_reflected"].append(
+            f"床荷重 FLOORLOAD {len(fl.rows)} 件（荷重ケース {', '.join(lcs)}）→ 未反映（次に対応）")
+    t = report["element_types"]
+    if t.get("TENSTR") or t.get("COMPTR"):
+        report["not_reflected"].append(
+            f"引張専用 {t.get('TENSTR', 0)}・圧縮専用 {t.get('COMPTR', 0)} 要素 → 通常のトラスとして線形で解いた（Gen NX は非線形の反復計算）")
+    for name in ("NBODYFORCE", "PRESSURE", "ELTEMPER", "SYSTEMPER", "SPDISP"):
+        if any(s.rows for s in doc.find_all(name)):
+            if name == "NBODYFORCE":
+                continue    # 荷重→質量変換用（固有値の質量）。静的荷重ではない
+            report["not_reflected"].append(f"{name}（未対応）")
+    stl = doc.find("STLDCASE")
+    if stl:
+        report["load_cases_defined"] = [r[0] for r in stl.rows if r]
+        m.defined_cases = list(report["load_cases_defined"])
+    sec = doc.find("SECTION")
+    if sec:
+        m.section_names = {}
+        for r in sec.rows:
+            try:
+                m.section_names[int(r[0])] = r[2].strip()
+            except (ValueError, IndexError):
+                pass
+
+
+def _scale_to_N_mm(m, fF, fL):
+    """モデル単位（力 fF→N、長さ fL→mm）で読んだ値を N, mm にそろえる。"""
+    m.nodes = {k: tuple(c * fL for c in v) for k, v in m.nodes.items()}
+    for mat in m.materials.values():
+        mat.E *= fF / fL ** 2
+        mat.G *= fF / fL ** 2
+        mat.weight_density *= fF / fL ** 3
+        mat.density = mat.weight_density / 9806.65
+    for sec in m.sections.values():
+        sec.A *= fL ** 2; sec.Asy *= fL ** 2; sec.Asz *= fL ** 2
+        sec.Iy *= fL ** 4; sec.Iz *= fL ** 4; sec.J *= fL ** 4
+        sec.Zy *= fL ** 3; sec.Zz *= fL ** 3
+    for k, v in m.nodal_loads.items():
+        v[:3] *= fF
+        v[3:] *= fF * fL
+    for bl in m.beam_loads:
+        f = fF if bl.type == "POINT" else fF / fL
+        bl.w *= f
+        if bl.w2 is not None:
+            bl.w2 *= f
+        bl.a *= fL
+        if bl.b is not None:
+            bl.b *= fL

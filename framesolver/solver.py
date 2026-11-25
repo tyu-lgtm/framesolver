@@ -8,12 +8,14 @@ from .core import (DOF, Model, transform_matrix, local_stiffness,
 
 
 class Result:
-    def __init__(self, lc, nodes_order, disp, reactions, member_forces):
+    def __init__(self, lc, nodes_order, disp, reactions, member_forces, member_disp=None):
         self.lc = lc
         self._order = nodes_order            # node_id のならび
         self.disp = disp                     # {node_id: np.array(6)}
         self.reactions = reactions           # {node_id: np.array(6)}（支点のみ）
         self.member_forces = member_forces   # {elem_id: (f_i(6), f_j(6)) 局所}
+        # {elem_id: 局所の部材端変位 12 成分}。ピン端は部材側の回転角（節点と異なる）
+        self.member_disp = member_disp or {}
 
     def displacement(self, node_id):
         return self.disp[node_id]
@@ -23,6 +25,17 @@ class Result:
 
     def member_force(self, elem_id):
         return self.member_forces[elem_id]
+
+    @staticmethod
+    def combine(name, parts):
+        """[(Result, 係数)] の線形重ね合わせ。"""
+        r0 = parts[0][0]
+        disp = {n: sum(f * r.disp[n] for r, f in parts) for n in r0.disp}
+        reac = {n: sum(f * r.reactions[n] for r, f in parts) for n in r0.reactions}
+        mf = {e: (sum(f * r.member_forces[e][0] for r, f in parts),
+                  sum(f * r.member_forces[e][1] for r, f in parts)) for e in r0.member_forces}
+        md = {e: sum(f * r.member_disp[e] for r, f in parts) for e in r0.member_disp}
+        return Result(name, r0._order, disp, reac, mf, md)
 
 
 def _elem_stiffness_local(m: Model, e):
@@ -38,23 +51,83 @@ def _elem_stiffness_local(m: Model, e):
     return k, T, L
 
 
-def _apply_releases(k, e):
-    """端部ピン（モーメント解放）を静縮約で反映。並進解放は未対応。"""
+def _released(e):
+    if e.type in ("TRUSS", "TENSTR", "COMPTR"):
+        return []
     rel = []
     for base, flags in ((0, e.release_i), (6, e.release_j)):
         if flags:
             rel += [base + i for i, f in enumerate(flags) if f]
-    if not rel:
-        return k
-    keep = [i for i in range(12) if i not in rel]
-    krr = k[np.ix_(rel, rel)]
-    krk = k[np.ix_(rel, keep)]
-    kkr = k[np.ix_(keep, rel)]
-    kkk = k[np.ix_(keep, keep)]
-    kcond = kkk - kkr @ np.linalg.solve(krr, krk)
-    out = np.zeros((12, 12))
-    out[np.ix_(keep, keep)] = kcond
+    return rel
+
+
+def _end_springs(m, e, rel, L):
+    """解放 DOF の端部ばね剛性。固定度 r（0=ピン、1=剛）から k = 3EI·r/((1-r)L) など。"""
+    fx = getattr(e, "fixity", None)
+    if not fx:
+        return [0.0] * len(rel)
+    mat, sec = m.materials[e.mat], m.sections[e.sec]
+    base = {0: mat.E * sec.A, 1: 3 * mat.E * sec.Iz, 2: 3 * mat.E * sec.Iy,
+            3: mat.G * sec.J, 4: 3 * mat.E * sec.Iy, 5: 3 * mat.E * sec.Iz}
+    out = []
+    for j in rel:
+        r = fx[j] if j < len(fx) else 0.0
+        r = min(max(r, 0.0), 0.999999)
+        out.append(base[j % 6] * r / ((1 - r) * L) if r > 0 else 0.0)
     return out
+
+
+def _ext_parts(m, e, k):
+    """端部解放（ばね付き）を内部 DOF で表した拡大剛性の分割 (rel, Knn, Knr, Krr_inv, Krn)。"""
+    rel = _released(e)
+    if not rel:
+        return None
+    L = m._L_cache[e.id] if hasattr(m, "_L_cache") else None
+    if L is None:
+        import numpy as _np
+        L = float(_np.linalg.norm(_np.subtract(m.nodes[e.n2], m.nodes[e.n1])))
+    nr = len(rel)
+    mp = list(range(12))
+    for t, j in enumerate(rel):
+        mp[j] = 12 + t
+    K = np.zeros((12 + nr, 12 + nr))
+    K[np.ix_(mp, mp)] += k
+    for t, (j, ks) in enumerate(zip(rel, _end_springs(m, e, rel, L))):
+        if ks:
+            K[j, j] += ks; K[12 + t, 12 + t] += ks
+            K[j, 12 + t] -= ks; K[12 + t, j] -= ks
+    Krr_inv = np.linalg.pinv(K[12:, 12:])
+    return rel, K[:12, :12], K[:12, 12:], Krr_inv, K[12:, :12]
+
+
+def _apply_releases(k, e, m=None):
+    """端部解放（ピン・半剛接ばね）を静縮約した 12x12 剛性。"""
+    parts = _ext_parts(m, e, k) if m is not None else None
+    if parts is None:
+        return k
+    rel, Knn, Knr, Krr_inv, Krn = parts
+    return Knn - Knr @ Krr_inv @ Krn
+
+
+def _condense_fef(k, e, fef, m=None):
+    """部材側の固定端力を節点側へ縮約（ピン端の固定端モーメントは相手端へ回る）。"""
+    parts = _ext_parts(m, e, k) if m is not None else None
+    if parts is None:
+        return fef
+    rel, Knn, Knr, Krr_inv, Krn = parts
+    fn = fef.copy(); fn[rel] = 0.0
+    return fn - Knr @ Krr_inv @ fef[rel]
+
+
+def _full_local_disp(k, e, u_loc, fef, m=None):
+    """部材側の端変位 12 成分（ピン・半剛接端は部材の回転角を復元）。"""
+    parts = _ext_parts(m, e, k) if m is not None else None
+    if parts is None:
+        return u_loc
+    rel, Knn, Knr, Krr_inv, Krn = parts
+    u = u_loc.copy()
+    u[rel] = -Krr_inv @ (Krn @ u_loc + fef[rel])
+    return u
 
 
 def assemble_K(model: Model):
@@ -66,10 +139,10 @@ def assemble_K(model: Model):
     rows, cols, vals = [], [], []
     elem_cache = {}
     for e in model.elements.values():
-        k, T, L = _elem_stiffness_local(model, e)
-        k = _apply_releases(k, e)
+        k_raw, T, L = _elem_stiffness_local(model, e)
+        k = _apply_releases(k_raw, e, model)
         kg = T.T @ k @ T
-        elem_cache[e.id] = (k, T, L, kg)
+        elem_cache[e.id] = (k, T, L, kg, k_raw)
         d = [index[e.n1] * DOF + i for i in range(DOF)] + \
             [index[e.n2] * DOF + i for i in range(DOF)]
         for a in range(12):
@@ -88,78 +161,103 @@ def fixed_mask(model: Model, order, index, n):
     return fixed
 
 
+def element_loads(model: Model, lc):
+    """荷重ケース lc の梁荷重（自重を含む）を {elem_id: [BeamLoad...]} で返す。"""
+    from .core import BeamLoad
+    out = {}
+    for bl in model.beam_loads:
+        if bl.lc == lc:
+            out.setdefault(bl.elem_id, []).append(bl)
+    sw = model.selfweight.get(lc)
+    if sw is None and model.gravity is not None and model.gravity[0] == lc:
+        sw = tuple(model.gravity[1])
+    if sw is not None:
+        for e in model.elements.values():
+            w = model.materials[e.mat].weight_density * model.sections[e.sec].A
+            for comp, dirn in zip(sw, ("global_x", "global_y", "global_z")):
+                if comp and w:
+                    out.setdefault(e.id, []).append(BeamLoad(lc, e.id, w * comp, dirn, "UNIFORM"))
+    return out
+
+
 def solve(model: Model, load_cases=None):
+    """静的解析。load_cases に組合せ名を入れると、構成する荷重ケースを解いて重ね合わせる。"""
     from scipy.sparse.linalg import spsolve
+    from .core import local_axes
     K, elem_cache, order, index, n = assemble_K(model)
 
-    # 拘束 DOF
     fixed = fixed_mask(model, order, index, n)
     free = ~fixed
-    if not free.any():
-        raise ValueError("自由な自由度がありません")
     free_idx = np.where(free)[0]
-    Kff = K[free_idx][:, free_idx].tocsc()
+    from scipy.sparse.linalg import splu
+    if not model.elements:
+        raise ValueError("要素がありません（材料・断面が読めず全要素が除外された可能性）")
+    lu = None
+    if len(free_idx):          # 自由度ゼロ（全拘束）なら変位 0、部材力は固定端力のみ
+        Kff = K[free_idx][:, free_idx].tocsc()
+        try:
+            lu = splu(Kff)
+        except RuntimeError:
+            raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）") from None
 
-    results = {}
-    for lc in (load_cases or model.load_cases()):
+    req = list(load_cases or model.load_cases())
+    basic = []
+    for name in req:
+        lcs = model.combo_terms(name) if name in model.combos else {name: 1.0}
+        for lc in lcs:
+            if lc not in basic:
+                basic.append(lc)
+
+    axes = {e.id: local_axes(model.nodes[e.n1], model.nodes[e.n2], e.angle)
+            for e in model.elements.values()}
+    base_res = {}
+    for lc in basic:
         F = np.zeros(n)
-        fef_cache = {}
-        # 節点荷重
+        fef_raw = {}
         for (clc, nid), v in model.nodal_loads.items():
             if clc == lc:
                 F[index[nid] * DOF: index[nid] * DOF + DOF] += v
-        # 梁荷重 → 等価節点荷重（固定端力の符号反転）
-        for bl in model.beam_loads:
-            if bl.lc != lc:
-                continue
-            e = model.elements[bl.elem_id]
-            _, T, L, _ = elem_cache[e.id]
-            from .core import local_axes
-            x, y, z, _ = local_axes(model.nodes[e.n1], model.nodes[e.n2], e.angle)
-            fef = fixed_end_forces(bl, x, y, z, L)
-            fef_cache[e.id] = fef_cache.get(e.id, np.zeros(12)) + fef
-            feq_global = T.T @ fef
+        for eid, loads in element_loads(model, lc).items():
+            x, y, z, L = axes[eid]
+            f = np.zeros(12)
+            truss = model.elements[eid].type in ("TRUSS", "TENSTR", "COMPTR")
+            for bl in loads:
+                f += fixed_end_forces(bl, x, y, z, L, pinned=truss)
+            fef_raw[eid] = f
+        fef_c = {}
+        for eid, f in fef_raw.items():
+            e = model.elements[eid]
+            k, T, L, _, k_raw = elem_cache[eid]
+            fc = _condense_fef(k_raw, e, f, model)
+            fef_c[eid] = fc
             d = [index[e.n1] * DOF + i for i in range(DOF)] + \
                 [index[e.n2] * DOF + i for i in range(DOF)]
-            F[d] -= feq_global
-        # 自重
-        if model.gravity is not None and model.gravity[0] == lc:
-            _, gx, gy, gz = (model.gravity + (0,))[:4] if len(model.gravity) == 4 \
-                else (model.gravity[0], *model.gravity[1])
-            for e in model.elements.values():
-                mat = model.materials[e.mat]
-                sec = model.sections[e.sec]
-                _, T, L, _ = elem_cache[e.id]
-                w = mat.density * sec.A
-                from .core import BeamLoad, local_axes
-                x, y, z, _ = local_axes(model.nodes[e.n1], model.nodes[e.n2], e.angle)
-                for comp, dirn in ((gx, "global_x"), (gy, "global_y"), (gz, "global_z")):
-                    if comp:
-                        bl = BeamLoad(lc, e.id, w * comp, dirn, "UNIFORM")
-                        fef = fixed_end_forces(bl, x, y, z, L)
-                        fef_cache[e.id] = fef_cache.get(e.id, np.zeros(12)) + fef
-                        d = [index[e.n1] * DOF + i for i in range(DOF)] + \
-                            [index[e.n2] * DOF + i for i in range(DOF)]
-                        F[d] -= T.T @ fef
+            F[d] -= T.T @ fc
 
-        # 解く（自由 DOF のみ、疎行列）
         u = np.zeros(n)
-        u[free_idx] = spsolve(Kff, F[free_idx])
-
-        # 反力
+        if lu is not None:
+            u[free_idx] = lu.solve(F[free_idx])
         R = K @ u - F
         disp = {nid: u[index[nid] * DOF: index[nid] * DOF + DOF] for nid in order}
         reactions = {nid: R[index[nid] * DOF: index[nid] * DOF + DOF]
                      for nid in order if any(model.supports.get(nid, [False] * 6))}
-
-        # 部材端力（局所）
-        mf = {}
+        mf, md = {}, {}
         for e in model.elements.values():
-            k, T, L, _ = elem_cache[e.id]
+            k, T, L, _, k_raw = elem_cache[e.id]
             d = [index[e.n1] * DOF + i for i in range(DOF)] + \
                 [index[e.n2] * DOF + i for i in range(DOF)]
-            f_local = k @ (T @ u[d]) + fef_cache.get(e.id, np.zeros(12))
+            u_loc = T @ u[d]
+            md[e.id] = _full_local_disp(k_raw, e, u_loc, fef_raw.get(e.id, np.zeros(12)), model)
+            # 部材端力 = 部材側の剛性 × 部材側の端変位 + 固定端力（ばね端でも部材側の力）
+            f_local = k_raw @ md[e.id] + fef_raw.get(e.id, np.zeros(12))
             mf[e.id] = (f_local[:6], f_local[6:])
-        results[lc] = Result(lc, order, disp, reactions, mf)
+        base_res[lc] = Result(lc, order, disp, reactions, mf, md)
 
+    results = {}
+    for name in req:
+        if name in model.combos:
+            parts = [(base_res[lc], f) for lc, f in model.combo_terms(name).items()]
+            results[name] = Result.combine(name, parts)
+        else:
+            results[name] = base_res[name]
     return results

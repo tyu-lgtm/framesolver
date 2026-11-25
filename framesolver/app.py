@@ -64,38 +64,90 @@ def demo_model():
     return m
 
 
-def demo_simple_beam():
-    """単純梁＋中央集中荷重（いちばん簡単な例）。単位 N, mm。
-    理論: 中央たわみ PL³/48EI、中央 M=PL/4、各反力 P/2。
-    """
+def _beam_base(name, Lb, nodes_x, sup):
     from .section_props import h_section
-    m = Model("単純梁（中央集中荷重 P=10kN）")
-    Lb, P = 6000.0, 10000.0
-    m.add_node(1, 0, 0, 0)
-    m.add_node(2, Lb / 2, 0, 0)
-    m.add_node(3, Lb, 0, 0)
+    m = Model(name)
+    for k, xv in enumerate(nodes_x, start=1):
+        m.add_node(k, xv, 0, 0)
     m.add_material(1, 205000, 0.3)
-    hp = h_section(400, 200, 8, 13)            # H-400x200x8x13
+    hp = h_section(400, 200, 8, 13)            # H-400x200x8x13（強軸 Iy）
     m.add_section(1, hp.A, hp.Iy, hp.Iz, hp.J, Zy=hp.Zy, Zz=hp.Zz)
-    m.add_element(1, 1, 2, 1, 1, "BEAM")
-    m.add_element(2, 2, 3, 1, 1, "BEAM")
-    m.set_support(1, "111101")                 # ピン（Ry 自由）
-    m.set_support(3, "011101")                 # ローラー（Dx, Ry 自由）
-    m.add_nodal_load("P", 2, fz=-P)            # 中央に下向き集中荷重
+    m.section_names = {1: "H-400x200x8x13"}
+    for k in range(1, len(nodes_x)):
+        m.add_element(k, k, k + 1, 1, 1, "BEAM")
+    for nid, flags in sup.items():
+        m.set_support(nid, flags)
     return m
 
 
-DEMOS = {"frame": demo_model, "simplebeam": demo_simple_beam}
+def demo_simple_beam():
+    """単純梁＋中央集中荷重。理論: 中央たわみ PL³/48EI、中央 M=PL/4、反力 P/2。"""
+    m = _beam_base("単純梁 中央集中 P=10kN（L=6m, H-400x200x8x13）", 6000.0,
+                   [0, 3000, 6000], {1: "111100", 3: "011100"})
+    m.add_nodal_load("P", 2, fz=-10000.0)
+    return m
+
+
+def demo_simple_beam_member():
+    """単純梁（1 要素）＋部材途中 a=2m に集中荷重。理論: M=Pab/L、反力 Pb/L・Pa/L。"""
+    m = _beam_base("単純梁 部材途中の集中 P=10kN @2m（L=6m）", 6000.0,
+                   [0, 6000], {1: "111100", 2: "011100"})
+    m.add_beam_load("P", 1, -10000.0, "global_z", "POINT", a=2000.0)
+    return m
+
+
+def demo_simple_udl():
+    """単純梁＋等分布 w=10 kN/m。理論: 中央 M=wL²/8、中央たわみ 5wL⁴/384EI。"""
+    m = _beam_base("単純梁 等分布 w=10kN/m（L=6m）", 6000.0,
+                   [0, 6000], {1: "111100", 2: "011100"})
+    m.add_beam_load("w", 1, -10.0, "global_z")
+    return m
+
+
+def demo_cantilever():
+    """片持ち梁＋先端集中。理論: 固定端 M=-PL（上端引張）、先端たわみ PL³/3EI。"""
+    m = _beam_base("片持ち梁 先端集中 P=10kN（L=3m）", 3000.0,
+                   [0, 3000], {1: "111111"})
+    m.add_nodal_load("P", 2, fz=-10000.0)
+    return m
+
+
+def demo_fixed_udl():
+    """両端固定梁＋等分布。理論: 端 M=-wL²/12、中央 M=+wL²/24、中央たわみ wL⁴/384EI。"""
+    m = _beam_base("両端固定梁 等分布 w=10kN/m（L=6m）", 6000.0,
+                   [0, 6000], {1: "111111", 2: "111111"})
+    m.add_beam_load("w", 1, -10.0, "global_z")
+    return m
+
+
+DEMOS = {"frame": demo_model, "simplebeam": demo_simple_beam,
+         "simplebeam_member": demo_simple_beam_member, "simple_udl": demo_simple_udl,
+         "cantilever": demo_cantilever, "fixed_udl": demo_fixed_udl}
+
+SAMPLE_MGT = [os.path.join(os.path.expanduser("~"), "OpenBot", "Shared", "midasfile",
+                           "samples", "sample1.mgt"),
+              os.path.join("G:" + os.sep, ".shortcut-targets-by-id", "0By6aTYhxFgQNZnJGRlRLbkVzT2M",
+                           "01.プロジェクト", "0138_ウガンダのゲストハウス", "MIDAS",
+                           "210118_yamasen-model01.mgt")]
 
 
 def model_geometry(m: Model):
+    lcs = list(m.load_cases())
+    for c in getattr(m, "defined_cases", []):
+        if c not in lcs:
+            lcs.append(c)
+    names = getattr(m, "section_names", {})
     return {
         "name": m.name,
         "nodes": {str(n): list(xyz) for n, xyz in m.nodes.items()},
-        "elements": [{"id": e.id, "n1": e.n1, "n2": e.n2, "type": e.type}
+        "elements": [{"id": e.id, "n1": e.n1, "n2": e.n2, "type": e.type, "sec": e.sec,
+                      "secName": names.get(e.sec, str(e.sec)),
+                      "pin": [bool(e.release_i and any(e.release_i[3:])),
+                              bool(e.release_j and any(e.release_j[3:]))]}
                      for e in m.elements.values()],
         "supports": {str(n): flags for n, flags in m.supports.items()},
-        "load_cases": m.load_cases(),
+        "load_cases": lcs,
+        "combos": list(m.combos),
     }
 
 
@@ -154,6 +206,8 @@ def make_handler():
 
         def do_GET(self):
             p = self.path.split("?")[0]
+            if p == "/api/files":
+                return self._send(200, {"files": [f for f in SAMPLE_MGT if os.path.exists(f)]})
             if p == "/":
                 return self._static("index.html")
             if p == "/api/model":
@@ -167,7 +221,7 @@ def make_handler():
             try:
                 body = self._body()
                 if p == "/api/demo":
-                    name = body.get("name", "frame")
+                    name = body.get("name", "simplebeam")
                     STATE["model"] = DEMOS.get(name, demo_model)(); STATE["report"] = None
                     return self._send(200, model_geometry(STATE["model"]))
                 if p == "/api/open":
@@ -205,4 +259,5 @@ def serve(port=8765, open_browser=True):
 
 if __name__ == "__main__":
     import sys
-    serve(port=int(sys.argv[1]) if len(sys.argv) > 1 else 8765)
+    serve(port=int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8765,
+          open_browser="--no-browser" not in sys.argv)

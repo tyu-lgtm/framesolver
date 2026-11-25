@@ -43,3 +43,13 @@ tr.sel { background: #2f80ed44; }
 #resBody th { position: sticky; top: 0; background: #1f2430; }
 #resBody td, #resBody th { white-space: nowrap; }
 #resBody tr:hover td { background: #2f80ed22; }
+
+#labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+.lb { position: absolute; left: 0; top: 0; font-size: 11px; line-height: 1.2; padding: 1px 4px;
+  border-radius: 3px; white-space: nowrap; background: rgba(13,16,23,0.72); }
+.lb-disp { color: #ff8fa3; }
+.lb-diag { color: #7fe3ff; font-weight: 600; }
+.lb-react { color: #6ff0b4; }
+.warn { color: #ffb86b; }
+#results { z-index: 3; }
+#pick table { margin-top: 4px; }
