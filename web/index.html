@@ -74,10 +74,18 @@
         <label class="chk"><input type="checkbox" id="chkAxes"> 要素座標軸（x 赤・y 緑・z 青）</label>
         <label class="chk"><input type="checkbox" id="chkSecName"> 断面名</label>
       </div><div class="rlabel">ディスプレイ</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" id="btnSelAll">全て選択</button>
-        <button class="rbtn" id="btnSelNone">全選択解除</button>
+      <div class="rgroup"><div class="ritems grid2">
+        <button class="rbtn sm" data-dlg="selAttr">属性別選択</button>
+        <button class="rbtn sm" data-dlg="selPlane">平面で選択</button>
+        <button class="rbtn sm" id="btnSelAll" title="Ctrl+Shift+A">全て選択</button>
+        <button class="rbtn sm" id="btnSelNone">全選択解除</button>
+        <button class="rbtn sm" id="btnSelInv">反転</button>
+        <button class="rbtn sm" id="btnSelPrev">前の選択</button>
       </div><div class="rlabel">選択（Shift+ドラッグで窓選択）</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <button class="rbtn sm" data-dlg="group">グループ</button>
+        <button class="rbtn sm" data-dlg="grid">線グリッド</button>
+      </div><div class="rlabel">グループ・グリッド</div></div>
     </div>
 
     <div class="rpanel" data-r="struct">
@@ -90,19 +98,33 @@
     </div>
 
     <div class="rpanel show" data-r="nodeelem">
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="nodeAdd">節点生成</button>
-        <button class="rbtn" data-dlg="nodeMove">コピー/移動</button>
-        <button class="rbtn" data-dlg="nodeDel">削除</button>
+      <div class="rgroup"><div class="ritems grid2">
+        <button class="rbtn sm" data-dlg="nodeAdd" title="Ctrl+Alt+1">節点生成</button>
+        <button class="rbtn sm" data-dlg="nodeMove" title="Ctrl+Alt+3">コピー/移動</button>
+        <button class="rbtn sm" data-dlg="nodeRot">回転</button>
+        <button class="rbtn sm" data-dlg="nodeMir">ミラー</button>
+        <button class="rbtn sm" data-dlg="nodeDiv">分割</button>
+        <button class="rbtn sm" data-dlg="nodeMerge">マージ</button>
+        <button class="rbtn sm" data-dlg="nodeDel">削除</button>
+        <button class="rbtn sm" data-tbl="ntable">節点テーブル</button>
       </div><div class="rlabel">節点</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="elemAdd">要素生成</button>
-        <button class="rbtn" data-dlg="extrude">押し出し</button>
-        <button class="rbtn" data-dlg="elemMove">コピー/移動</button>
-        <button class="rbtn" data-dlg="divide">分割</button>
-        <button class="rbtn" data-dlg="elemDel">削除</button>
-        <button class="rbtn" data-dlg="elemMod">要素属性変更</button>
+      <div class="rgroup"><div class="ritems grid2">
+        <button class="rbtn sm" data-dlg="elemAdd" title="Alt+1">要素生成</button>
+        <button class="rbtn sm" data-dlg="extrude" title="Alt+5">押し出し</button>
+        <button class="rbtn sm" data-dlg="elemMove" title="Alt+3">コピー/移動</button>
+        <button class="rbtn sm" data-dlg="elemRot">回転</button>
+        <button class="rbtn sm" data-dlg="elemMir">ミラー</button>
+        <button class="rbtn sm" data-dlg="divide" title="Alt+7">分割</button>
+        <button class="rbtn sm" data-dlg="elemMerge">マージ</button>
+        <button class="rbtn sm" data-dlg="intersect" title="Alt+8">交差点で分割</button>
+        <button class="rbtn sm" data-dlg="elemDel">削除</button>
+        <button class="rbtn sm" data-dlg="elemMod">要素属性変更</button>
+        <button class="rbtn sm" data-tbl="etable">要素テーブル</button>
       </div><div class="rlabel">要素</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <button class="rbtn sm" data-dlg="renumber">番号の整列</button>
+        <button class="rbtn sm" data-dlg="grid">線グリッド</button>
+      </div><div class="rlabel">番号・グリッド</div></div>
     </div>
 
     <div class="rpanel" data-r="prop">
@@ -248,6 +270,8 @@
           <button class="btab" data-t="react">反力</button>
           <button class="btab" data-t="force">梁要素の断面力</button>
           <button class="btab" data-t="loads">荷重</button>
+          <button class="btab" data-t="ntable">節点テーブル</button>
+          <button class="btab" data-t="etable">要素テーブル</button>
           <button class="btab" data-t="cmp">Gen NX 比較</button>
           <button class="btab" data-t="modes">固有値</button>
           <button id="bToggle" title="広げる／縮める">▲</button>

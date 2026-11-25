@@ -55,6 +55,7 @@ function selChanged() {
 function clearSel() { sel.nodes.clear(); sel.elems.clear(); selChanged(); }
 function onPick(ud, ev) {
   if (pickMode) { if (ud.node) { pickMode.fn(+ud.node); return true; } return true; }
+  pushSel();
   if (ud.node) { const k = +ud.node; sel.nodes.has(k) ? sel.nodes.delete(k) : sel.nodes.add(k); }
   else if (ud.elem) { const k = ud.elem.id; sel.elems.has(k) ? sel.elems.delete(k) : sel.elems.add(k); }
   selChanged();
@@ -91,7 +92,7 @@ function bindSelection() {
     const w = view.clientWidth, h = view.clientHeight; const inside = {};
     for (const k in model.nodes) { const q = nodeP(k).project(camera);
       const sx = (q.x + 1) / 2 * w, sy = (1 - q.y) / 2 * h; inside[k] = sx >= xa && sx <= xb && sy >= ya && sy <= yb && q.z < 1; }
-    const op = rectRemove ? "delete" : "add";
+    pushSel(); const op = rectRemove ? "delete" : "add";
     for (const k in inside) if (inside[k]) sel.nodes[op](+k);
     for (const e of model.elements) if (inside[e.n1] && inside[e.n2]) sel.elems[op](e.id);
     downPos = [ev.clientX + 99, ev.clientY + 99];          // 直後の click を選択に使わない
@@ -130,7 +131,7 @@ function applyModel(r) {
   $("selInfo").textContent = (sel.nodes.size || sel.elems.size) ? `選択 節点 ${sel.nodes.size}・要素 ${sel.elems.size}` : "選択 なし";
   const first = !applyModel.seen; applyModel.seen = true;
   refreshModelUI(true);
-  if (first || (Object.keys(model.nodes).length && !applyModel.hadNodes)) setView("auto");
+  if (first) setView("auto");                    // 編集中は視点を動かさない（Gen NX と同じ）
   applyModel.hadNodes = Object.keys(model.nodes).length > 0;
 }
 async function cmd(op, args) {
@@ -252,16 +253,6 @@ const DLG = {
     return { apply: wrap(() => cmd("node_add", { coords: [[toL(num("x")), toL(num("y")), toL(num("z"))]], merge: F("merge").checked,
       copy: { n: num("n"), dx: toL(num("dx")), dy: toL(num("dy")), dz: toL(num("dz")) } })) };
   } },
-  nodeMove: { title: "節点コピー/移動", build(b) {
-    const L = uL();
-    b.innerHTML = fs("対象", idsField("n")) + fs("形式", radios("mode", [["copy", "コピー"], ["move", "移動"]], "copy"))
-      + fs("等間隔", fr("dx", inp("dx", 0, L)) + fr("dy", inp("dy", 0, L)) + fr("dz", inp("dz", 0, L)) + fr("回数", inp("n", 1)));
-    return { onSel: syncIds("n"), apply: wrap(() => cmd("node_translate", { ids: ids("n"), mode: radioVal("mode"), n: num("n", 1), dx: toL(num("dx")), dy: toL(num("dy")), dz: toL(num("dz")) })) };
-  } },
-  nodeDel: { title: "節点削除", build(b) {
-    b.innerHTML = fs("対象", idsField("n")) + `<div class="hint">節点につながる要素・荷重・境界条件も削除します。</div>`;
-    return { onSel: syncIds("n"), applyLabel: "削除", apply: wrap(async () => { const t = ids("n"); if (confirm(`節点 ${t.length} 個を削除しますか？`)) await cmd("node_delete", { ids: t }); }) };
-  } },
   elemAdd: { title: "要素生成", build(b) {
     b.innerHTML = fs("要素タイプ", fr("タイプ", selH("type", TYPES, "BEAM")) + fr("材料", selH("mat", matOpts(), firstKey(model.materials)))
         + fr("断面", selH("sec", secOpts(), firstKey(model.sections))) + fr("β 角", inp("ang", 0, "度")))
@@ -297,18 +288,6 @@ const DLG = {
       if (radioVal("how") === "any") Object.assign(a, { dists: parseSpacing(val("dists")).map(toL).join(","), vx: num("vx"), vy: num("vy"), vz: num("vz", 1) });
       else Object.assign(a, { dx: toL(num("dx")), dy: toL(num("dy")), dz: toL(num("dz")), n: num("n", 1) });
       return cmd("elem_extrude", a); }) };
-  } },
-  elemMove: { title: "要素コピー/移動", build(b) {
-    const L = uL();
-    b.innerHTML = fs("対象", idsField("e")) + fs("形式", radios("mode", [["copy", "コピー"], ["move", "移動"]], "copy"))
-      + fs("等間隔", fr("dx", inp("dx", 0, L)) + fr("dy", inp("dy", 0, L)) + fr("dz", inp("dz", 0, L)) + fr("回数", inp("n", 1)))
-      + `<div class="hint">コピー先に節点があれば共有します（重複節点のマージ）。端部結合条件もコピーします。</div>`;
-    return { onSel: syncIds("e"), apply: wrap(() => cmd("elem_translate", { ids: ids("e"), mode: radioVal("mode"), n: num("n", 1), dx: toL(num("dx")), dy: toL(num("dy")), dz: toL(num("dz")) })) };
-  } },
-  divide: { title: "要素分割", build(b) {
-    b.innerHTML = fs("対象", idsField("e")) + fs("等分割", fr("分割数", inp("n", 2)))
-      + `<div class="hint">梁要素荷重は分割後の各要素に振り分けます。端部結合条件は両端に残ります。</div>`;
-    return { onSel: syncIds("e"), apply: wrap(() => cmd("elem_divide", { ids: ids("e"), n: num("n", 2) })) };
   } },
   elemDel: { title: "要素削除", build(b) {
     b.innerHTML = fs("対象", idsField("e")) + chk("free", "使われなくなった節点も削除", true);
@@ -707,6 +686,7 @@ function extraLabels() {
 // ---------------- 初期化 ----------------
 function bindEdit() {
   document.querySelectorAll("[data-dlg]").forEach(b => b.onclick = () => openDlg(b.dataset.dlg));
+  document.querySelectorAll("[data-tbl]").forEach(b => b.onclick = () => { if (!$("bottom").classList.contains("big")) $("bToggle").click(); showTab(b.dataset.tbl); });
   document.querySelectorAll(".ltab").forEach(b => b.onclick = () => showLeft(b.dataset.l));
   $("dlgApply").onclick = () => curDlg && curDlg.apply && curDlg.apply();
   $("dlgClose").onclick = closeDlg;
@@ -716,3 +696,290 @@ function bindEdit() {
   bindSelection();
 }
 window.addEventListener("load", bindEdit);
+
+// =====================================================================
+// Gen NX の 節点/要素 編集（コピー/移動・回転・ミラー・分割・マージ・交差点で要素分割・番号整列）
+// =====================================================================
+const startRow = (kind) => fr(kind === "n" ? "開始節点番号" : "開始番号", `<input id="f_nstart" class="n" placeholder="自動（最大+1）">`
+  + (kind === "e" ? `<input id="f_estart" class="n" placeholder="要素 自動">` : ""));
+const starts = () => ({ nstart: val("nstart") || undefined, estart: F("estart") ? (val("estart") || undefined) : undefined });
+const optsRow = (kind, mode) => chk("merge", "重複節点のマージ", true) + " " + chk("intersect", "交差点で要素分割", true) + " "
+  + (kind === "n" ? chk("cattr", "節点属性のコピー（支持・荷重・質量）", true)
+    : chk("cnattr", "節点属性のコピー", false) + " " + chk("ceattr", "要素属性のコピー（端部結合・梁荷重）", true) + " " + chk("free", "自由節点の削除（移動のとき）", true));
+const optVals = (kind) => kind === "n" ? { merge: F("merge").checked, intersect: F("intersect").checked, copy_attr: F("cattr").checked }
+  : { intersect: F("intersect").checked, copy_node_attr: F("cnattr").checked, copy_elem_attr: F("ceattr").checked, free_delete: F("free").checked };
+function xformDlg(kind, xf) {
+  const tgt = kind === "n" ? "節点" : "要素";
+  const title = { translate: `${tgt}コピー/移動`, rotate: `${tgt}回転`, mirror: `${tgt}ミラー` }[xf];
+  return { title, build(b) {
+    const L = uL(); let body = "";
+    if (xf === "translate") body = fs("コピー/移動", radios("how", [["equal", "等間隔"], ["any", "任意間隔"]], "equal")
+      + fr("dx, dy, dz", `<input id="f_dx" class="n" value="0"><input id="f_dy" class="n" value="0"><input id="f_dz" class="n" value="0"><span class="u">${L}</span>`)
+      + fr("回数", inp("n", 1))
+      + fr("軸（任意間隔）", selH("axis", [["x", "x"], ["y", "y"], ["z", "z"], ["v", "指定"]], "x")) + fr("距離", inp("dists", `5, 3@${nf(cL(3000))}`, L))
+      + fr("方向ベクトル", `<input id="f_vx" class="n" value="1"><input id="f_vy" class="n" value="0"><input id="f_vz" class="n" value="0">`)
+      + `<div class="hint">任意間隔の例: 5, 3, 4.5, 3@5.0（Gen NX と同じ書き方。累積して並べます）</div>`);
+    if (xf === "rotate") body = fs("回転", radios("how", [["equal", "等角度"], ["any", "任意角度"]], "equal")
+      + fr("回数", inp("n", 1)) + fr("回転角度", inp("angle", 90, "度")) + fr("任意角度", inp("angles", "20, 3@30", "度"))
+      + fr("回転軸", selH("axis", [["z", "z 軸"], ["x", "x 軸"], ["y", "y 軸"], ["v", "2 点で指定"]], "z"))
+      + fr("軸上の点", `<input id="f_px" class="n" value="0"><input id="f_py" class="n" value="0"><input id="f_pz" class="n" value="0"><span class="u">${L}</span>`)
+      + fr("2 点目（指定）", `<input id="f_qx" class="n" value="0"><input id="f_qy" class="n" value="0"><input id="f_qz" class="n" value="1"><span class="u">${L}</span>`)
+      + `<div class="hint">角度 &gt; 0 は右手の法則の向き。</div>`);
+    if (xf === "mirror") body = fs("対称面", fr("面", selH("plane", [["yz", "y-z 平面（x = 値）"], ["zx", "z-x 平面（y = 値）"], ["xy", "x-y 平面（z = 値）"], ["3pt", "3 点で定義した面"]], "yz"))
+      + fr("値", inp("c", 0, L))
+      + ["1", "2", "3"].map(i => fr(`点 ${i}`, `<input id="f_a${i}x" class="n" value="0"><input id="f_a${i}y" class="n" value="${i === "2" ? nf(cL(1000)) : 0}"><input id="f_a${i}z" class="n" value="${i === "3" ? nf(cL(1000)) : 0}">`)).join(""));
+    b.innerHTML = fs("対象", idsField(kind)) + startRow(kind) + fs("モード", radios("mode", [["copy", "コピー"], ["move", "移動"]], "copy")) + body + fs("オプション", optsRow(kind));
+    return { onSel: syncIds(kind), apply: wrap(() => {
+      const a = Object.assign({ ids: ids(kind), kind: xf, mode: radioVal("mode") }, starts(), optVals(kind));
+      if (xf === "translate") { a.how = radioVal("how");
+        if (a.how === "any") Object.assign(a, { axis: val("axis"), dists: parseSpacing(val("dists")).map(toL).join(","), vx: num("vx"), vy: num("vy"), vz: num("vz") });
+        else Object.assign(a, { dx: toL(num("dx")), dy: toL(num("dy")), dz: toL(num("dz")), n: num("n", 1) }); }
+      if (xf === "rotate") { Object.assign(a, { how: radioVal("how"), n: num("n", 1), angle: num("angle"), angles: val("angles"), axis: val("axis"),
+        px: toL(num("px")), py: toL(num("py")), pz: toL(num("pz")) });
+        if (a.axis === "v") { a.p1 = [a.px, a.py, a.pz]; a.p2 = [toL(num("qx")), toL(num("qy")), toL(num("qz"))]; } }
+      if (xf === "mirror") { Object.assign(a, { plane: val("plane"), c: toL(num("c")) });
+        if (a.plane === "3pt") ["1", "2", "3"].forEach(i => a["p" + i] = ["x", "y", "z"].map(c => toL(num(`a${i}${c}`)))); }
+      return cmd(kind === "n" ? "node_transform" : "elem_transform", a); }) };
+  } };
+}
+Object.assign(DLG, {
+  nodeMove: xformDlg("n", "translate"), nodeRot: xformDlg("n", "rotate"), nodeMir: xformDlg("n", "mirror"),
+  elemMove: xformDlg("e", "translate"), elemRot: xformDlg("e", "rotate"), elemMir: xformDlg("e", "mirror"),
+  nodeDel: { title: "節点削除", build(b) {
+    b.innerHTML = fs("対象", idsField("n")) + chk("free", "自由節点のみ（要素・属性のある節点は消さない）", false)
+      + `<div class="hint">自由節点のみでないときは、つながる要素・荷重・境界条件も削除します（Gen NX の Delete キーと同じ）。</div>`;
+    return { onSel: syncIds("n"), applyLabel: "削除", apply: wrap(async () => { const t = ids("n"); if (confirm(`節点 ${t.length} 個を削除しますか？`)) await cmd("node_delete", { ids: t, free_only: F("free").checked }); }) };
+  } },
+  nodeDiv: { title: "節点分割", build(b) {
+    b.innerHTML = fs("分割する節点（2 つ）", fr("節点", `<input id="f_n1" class="n"><input id="f_n2" class="n"><button class="sb" id="f_pk">クリックで指定</button>`))
+      + startRow("n") + fs("分割", radios("how", [["equal", "等間隔"], ["any", "任意間隔"]], "equal") + fr("分割数", inp("n", 2)) + fr("任意間隔", inp("dists", "", uL())))
+      + fs("オプション", chk("merge", "重複節点のマージ", true) + " " + chk("intersect", "交差点で要素分割", true));
+    F("pk").onclick = () => { F("n1").value = F("n2").value = ""; setPick("1 つ目の節点をクリック", k => { if (!val("n1")) { F("n1").value = k; setPick("2 つ目の節点をクリック", pickMode.fn); } else { F("n2").value = k; setPick(null); } }); };
+    return { apply: wrap(() => cmd("node_divide", Object.assign({ n1: +val("n1"), n2: +val("n2"), how: radioVal("how"), n: num("n", 2),
+      dists: val("dists") ? parseSpacing(val("dists")).map(toL).join(",") : "", merge: F("merge").checked, intersect: F("intersect").checked }, starts()))) };
+  } },
+  nodeMerge: { title: "節点マージ", build(b) {
+    b.innerHTML = fs("マージ", radios("scope", [["all", "全て"], ["sel", "選択"]], "all") + idsField("n") + fr("許容誤差", inp("tol", nf(cL(1)), uL())))
+      + `<div class="hint">許容誤差内の節点を、先に入力された（番号の小さい）節点へ統合します。荷重・支持も統合。</div>`;
+    return { onSel: syncIds("n"), apply: wrap(() => cmd("node_merge", { ids: radioVal("scope") === "sel" ? ids("n") : null, tol: toL(num("tol", 1)) })) };
+  } },
+  divide: { title: "要素分割", build(b) {
+    b.innerHTML = fs("対象", idsField("e")) + startRow("e")
+      + fs("分割（骨組）", radios("how", [["equal", "等間隔"], ["any", "任意間隔"], ["ratio", "比率"]], "equal")
+        + fr("分割数 x", inp("n", 2)) + fr("任意間隔 x", inp("dists", "", uL())) + fr("比率 x", inp("ratios", "0.25, 0.5", "")))
+      + `<div class="hint">任意間隔・比率は i 端から並べます（比率は要素長さに対する値）。梁荷重は分割後の要素に振り分け、端部結合は両端に残します。</div>`;
+    return { onSel: syncIds("e"), apply: wrap(() => cmd("elem_divide", Object.assign({ ids: ids("e"), how: radioVal("how"), n: num("n", 2),
+      dists: val("dists") ? parseSpacing(val("dists")).map(toL).join(",") : "", ratios: val("ratios") }, starts()))) };
+  } },
+  elemMerge: { title: "要素マージ", build(b) {
+    b.innerHTML = fs("マージ", radios("scope", [["all", "全て"], ["sel", "選択"]], "all") + idsField("e") + fr("角度の許容誤差", inp("ang", 0.5, "度")))
+      + `<div class="hint">一直線に続き、材料・断面・タイプ・β が同じで、間の節点に他の要素・支持・荷重がない線要素を 1 つにします。梁荷重は引き継ぎます。</div>`;
+    return { onSel: syncIds("e"), apply: wrap(() => cmd("elem_merge", { ids: radioVal("scope") === "sel" ? ids("e") : null, angle_tol: num("ang", 0.5) })) };
+  } },
+  intersect: { title: "交差点で要素分割", build(b) {
+    b.innerHTML = fs("対象", radios("scope", [["all", "全て"], ["sel", "選択"]], "all") + idsField("e")) + startRow("e") + fr("許容誤差", inp("tol", nf(cL(1)), uL()));
+    return { onSel: syncIds("e"), apply: wrap(() => cmd("elem_intersect", Object.assign({ ids: radioVal("scope") === "sel" ? ids("e") : null, tol: toL(num("tol", 1)) }, starts()))) };
+  } },
+  renumber: { title: "番号の整列", build(b) {
+    b.innerHTML = fs("対象", radios("target", [["node", "節点"], ["elem", "要素"]], "node") + fr("開始番号", inp("start", 1))
+      + fr("優先順位", selH("order", [["ZYX", "Z → Y → X"], ["ZXY", "Z → X → Y"], ["XYZ", "X → Y → Z"], ["YXZ", "Y → X → Z"]], "ZYX")))
+      + `<div class="hint">未使用の番号を詰め、座標の順に振り直します（荷重・境界条件も付け替え）。例 Z→Y→X: 下の階から、同じ階は Y、X の小さい順。</div>`;
+    return { apply: wrap(() => cmd("renumber", { target: radioVal("target"), start: num("start", 1), order: val("order") })) };
+  } },
+
+  // ===== 選択・グループ・グリッド =====
+  selAttr: { title: "属性別選択", build(b) {
+    const st = (model.stories || []).map(s => [s.name, s.name]);
+    b.innerHTML = fs("対象", radios("what", [["e", "要素"], ["n", "節点"]], "e"))
+      + fs("属性", fr("種類", selH("kind", [["type", "要素タイプ"], ["mat", "材料"], ["sec", "断面"], ["story", "層"], ["sup", "支持条件"], ["rel", "梁要素の端部結合条件"], ["group", "グループ"]], "sec"))
+        + `<div id="f_list" class="lst" style="max-height:200px"></div>`
+        + fr("層の範囲", selH("srange", [["floor", "床"], ["up", "+上部"], ["down", "+下部"], ["both", "+両方"]], "floor")))
+      + `<div class="btnrow"><button data-op="add">追加</button><button data-op="del">削除</button><button data-op="rep">置換</button><button data-op="and">交差</button></div>`
+      + `<div class="hint">床: その層のレベルの節点・梁。+上部: 上の層との間の柱も、+下部: 下の層との間、+両方: 上下とも。</div>`;
+    void st;
+    const lists = { type: () => [["BEAM", "梁要素"], ["TRUSS", "トラス"], ["TENSTR", "引張専用"], ["COMPTR", "圧縮専用"]],
+      mat: () => matOpts(), sec: () => secOpts(), story: () => (model.stories || []).map(s => [s.name, `${s.name}（Z=${nf(cL(s.level))}）`]),
+      sup: () => [["any", "支持条件あり"]], rel: () => [["any", "端部結合条件あり"]], group: () => Object.keys(model.groups || {}).map(k => [k, k]) };
+    const fill = () => { F("list").innerHTML = `<table>${lists[val("kind")]().map(([k, t]) => `<tr><td><label><input type="checkbox" value="${esc(k)}"> ${esc(t)}</label></td></tr>`).join("")}</table>`; };
+    F("kind").onchange = fill; fill();
+    b.querySelectorAll("[data-op]").forEach(x => x.onclick = () => {
+      const picked = [...F("list").querySelectorAll("input:checked")].map(i => i.value);
+      const found = attrSelect(val("kind"), picked, val("srange"));
+      pushSel(); const what = radioVal("what"); const set = what === "e" ? sel.elems : sel.nodes; const nf2 = what === "e" ? found.elems : found.nodes;
+      if (x.dataset.op === "rep") set.clear();
+      if (x.dataset.op === "and") { for (const k of [...set]) if (!nf2.has(k)) set.delete(k); }
+      else for (const k of nf2) x.dataset.op === "del" ? set.delete(k) : set.add(k);
+      selChanged(); });
+    return {};
+  } },
+  selPlane: { title: "平面で選択", build(b) {
+    b.innerHTML = fs("平面", fr("面", selH("pl", [["xy", "x-y 平面（Z = 値）"], ["yz", "y-z 平面（X = 値）"], ["zx", "z-x 平面（Y = 値）"]], "xy")) + fr("値", inp("c", 0, uL()))
+      + `<div class="btnrow"><button id="f_pk">節点をクリックして面を決める</button></div>`) + fs("対象", radios("what", [["both", "節点と要素"], ["n", "節点"], ["e", "要素"]], "both"));
+    F("pk").onclick = () => setPick("面上の節点をクリック", k => { const i = { xy: 2, yz: 0, zx: 1 }[val("pl")]; F("c").value = nf(cL(model.nodes[k][i])); setPick(null); });
+    return { applyLabel: "選択", apply: () => { const i = { xy: 2, yz: 0, zx: 1 }[val("pl")]; const c = toL(num("c")); const tol = Math.max(1e-3, span() * 1e-6);
+      const on = k => Math.abs(model.nodes[k][i] - c) <= tol; pushSel(); const w = radioVal("what");
+      if (w !== "e") Object.keys(model.nodes).filter(on).forEach(k => sel.nodes.add(+k));
+      if (w !== "n") model.elements.filter(e => on(e.n1) && on(e.n2)).forEach(e => sel.elems.add(e.id));
+      selChanged(); } };
+  } },
+  group: { title: "節点/要素グループ", keep: true, build(b) {
+    const rows = Object.entries(model.groups || {}).map(([k, g]) => `<tr data-n="${esc(k)}"><td>${esc(k)}</td><td>${g.nodes.length}</td><td>${g.elems.length}</td></tr>`).join("");
+    b.innerHTML = fs("グループ（行をクリックで選択）", `<div class="lst"><table><tr><th>名称</th><th>節点</th><th>要素</th></tr>${rows}</table></div>`)
+      + fs("定義", fr("名称", inp("name", "グループ1")) + `<div class="hint">いま選択している節点・要素でグループを作ります（同じ名前なら置き換え）。</div>`)
+      + `<div class="btnrow"><button id="f_del">削除</button></div>`;
+    let cur = null;
+    b.querySelectorAll("tr[data-n]").forEach(tr => tr.onclick = () => { cur = tr.dataset.n; const g = model.groups[cur];
+      b.querySelectorAll("tr.on").forEach(x => x.classList.remove("on")); tr.classList.add("on"); F("name").value = cur;
+      pushSel(); sel.nodes.clear(); sel.elems.clear(); g.nodes.forEach(k => sel.nodes.add(k)); g.elems.forEach(k => sel.elems.add(k)); selChanged(); });
+    F("del").onclick = () => { if (cur) cmd("group_set", { name: cur, mode: "delete" }).then(() => openDlg("group")); };
+    return { applyLabel: "選択から定義", apply: wrap(async () => { await cmd("group_set", { name: val("name"), nodes: [...sel.nodes], elems: [...sel.elems] }); openDlg("group"); }) };
+  } },
+  grid: { title: "線グリッド（作業面）", keep: true, build(b) {
+    const g = model.grid || { xs: [], ys: [], z: 0, on: true };
+    const toSp = a => { if (!a.length) return ""; const d = a.slice(1).map((v, i) => nf(cL(v - a[i]))); return d.join(", "); };
+    b.innerHTML = fs("線グリッド（UCS の x-y 平面）", fr("原点 x, y", `<input id="f_ox" class="n" value="${nf(cL(g.xs[0] || 0))}"><input id="f_oy" class="n" value="${nf(cL(g.ys[0] || 0))}"><span class="u">${uL()}</span>`)
+        + fr("X 方向（間隔）", inp("xs", toSp(g.xs) || `3@${nf(cL(6000))}`, uL())) + fr("Y 方向（間隔）", inp("ys", toSp(g.ys) || `2@${nf(cL(6000))}`, uL()))
+        + fr("作業面 Z", inp("z", nf(cL(g.z || 0)), uL())) + chk("on", "グリッドを表示・スナップする", g.on !== false))
+      + `<div class="hint">「反復回数@間隔」で入力（Gen NX と同じ）。グリッドの交点はクリックで拾えます（要素生成・節点生成のクリック）。作業面 Z を階の高さにして階ごとに入力します。</div>`
+      + `<div class="btnrow"><button id="f_zpick">節点をクリックして作業面 Z を合わせる</button></div>`;
+    F("zpick").onclick = () => setPick("高さを合わせる節点をクリック", k => { F("z").value = nf(cL(model.nodes[k][2])); setPick(null); });
+    return { apply: wrap(async () => {
+      const acc = (o, t) => { const out = [o]; for (const d of parseSpacing(t)) out.push(out[out.length - 1] + d); return out; };
+      await cmd("grid_set", { xs: acc(num("ox"), val("xs")).map(toL), ys: acc(num("oy"), val("ys")).map(toL), z: toL(num("z")), on: F("on").checked });
+      setView("iso"); }) };
+  } },
+});
+
+// 要素生成・節点生成のクリック（節点スナップ＋グリッドスナップ）
+DLG.elemAdd.build = (function (orig) { return function (b) {
+  const r = orig(b);
+  F("click").onclick = () => { let last = null;
+    const go = async (p, k) => {
+      if (last === null) { last = p; setPick(`${k ? "節点 " + k : "点"} から j 端をクリック（節点・グリッド交点）`, nodeFn, ptFn); return; }
+      if (Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) < 1e-6) return;
+      const ok = await cmd("elem_add", { type: val("type"), mat: +val("mat"), sec: +val("sec"), angle: num("ang"), coords: [[last, p]] });
+      if (ok) { last = p; setPick("続けて次の点をクリック（Esc で終了）", nodeFn, ptFn); } };
+    const nodeFn = k => go(model.nodes[k].slice(), k), ptFn = p => go(p, null);
+    setPick("要素の i 端をクリック（節点・グリッド交点）", nodeFn, ptFn); };
+  return r; }; })(DLG.elemAdd.build);
+DLG.nodeAdd.build = (function (orig) { return function (b) {
+  const r = orig(b);
+  b.insertAdjacentHTML("beforeend", `<div class="btnrow"><button id="f_gclick">グリッド交点をクリックして節点生成</button></div>`);
+  F("gclick").onclick = () => setPick("節点を作るグリッド交点をクリック（Esc で終了）", null, p => cmd("node_add", { coords: [p], merge: true }));
+  return r; }; })(DLG.nodeAdd.build);
+
+// ---- 選択の履歴（前の選択）・属性別選択 ----
+const selHist = [];
+function pushSel() { selHist.push({ nodes: [...sel.nodes], elems: [...sel.elems] }); if (selHist.length > 30) selHist.shift(); }
+function prevSel() { const h = selHist.pop(); if (!h) return; sel.nodes = new Set(h.nodes); sel.elems = new Set(h.elems); selChanged(); }
+function invertSel() { pushSel(); const n = new Set(Object.keys(model.nodes).map(Number).filter(k => !sel.nodes.has(k)));
+  const e = new Set(model.elements.map(x => x.id).filter(k => !sel.elems.has(k))); sel.nodes = n; sel.elems = e; selChanged(); }
+function attrSelect(kind, picked, srange) {
+  const out = { nodes: new Set(), elems: new Set() }; const P = new Set(picked.map(String));
+  const addE = e => { out.elems.add(e.id); out.nodes.add(e.n1); out.nodes.add(e.n2); };
+  if (kind === "type") model.elements.filter(e => P.has(e.type)).forEach(addE);
+  if (kind === "mat") model.elements.filter(e => P.has(String(e.mat))).forEach(addE);
+  if (kind === "sec") model.elements.filter(e => P.has(String(e.sec))).forEach(addE);
+  if (kind === "sup") Object.keys(model.supports).forEach(k => out.nodes.add(+k));
+  if (kind === "rel") model.elements.filter(e => e.ri !== "000000" || e.rj !== "000000").forEach(addE);
+  if (kind === "group") for (const g of picked) { const d = (model.groups || {})[g]; if (d) { d.nodes.forEach(k => out.nodes.add(k)); d.elems.forEach(k => out.elems.add(k)); } }
+  if (kind === "story") {
+    const sts = (model.stories || []).slice().sort((a, b) => a.level - b.level); const tol = Math.max(1e-3, span() * 1e-6);
+    for (const nm of picked) { const i = sts.findIndex(s => s.name === nm); if (i < 0) continue;
+      const z = sts[i].level; let lo = z, hi = z;
+      if ((srange === "up" || srange === "both") && sts[i + 1]) hi = sts[i + 1].level;
+      if ((srange === "down" || srange === "both") && sts[i - 1]) lo = sts[i - 1].level;
+      const inr = k => model.nodes[k][2] >= lo - tol && model.nodes[k][2] <= hi + tol;
+      const flo = k => Math.abs(model.nodes[k][2] - z) <= tol;
+      model.elements.forEach(e => { if (srange === "floor" ? (flo(e.n1) && flo(e.n2)) : (inr(e.n1) && inr(e.n2))) addE(e); });
+      Object.keys(model.nodes).forEach(k => { if (srange === "floor" ? flo(k) : inr(k)) out.nodes.add(+k); }); }
+  }
+  return out;
+}
+
+// ---- グリッドの描画とスナップ ----
+const _origSetPick = setPick;
+setPick = function (hint, fn, fnPoint) {               // eslint-disable-line no-func-assign
+  pickMode = (fn || fnPoint) ? { hint, fn: fn || (() => {}), fnPoint } : null;
+  const h = $("pickHint"); if (pickMode) { h.textContent = hint + "（Esc で終了）"; h.classList.remove("hidden"); } else h.classList.add("hidden");
+};
+void _origSetPick;
+function gridPoints() { const g = model.grid; if (!g || g.on === false || !g.xs.length || !g.ys.length) return [];
+  const out = []; for (const x of g.xs) for (const y of g.ys) out.push([x, y, g.z]); return out; }
+onEmptyClick = function (ev) {                          // eslint-disable-line no-func-assign
+  if (!pickMode || !pickMode.fnPoint) return;
+  const rect = renderer.domElement.getBoundingClientRect(); let best = null, bd = 12;
+  for (const p of gridPoints()) { const q = V(p).project(camera); if (q.z > 1) continue;
+    const d = Math.hypot((q.x + 1) / 2 * rect.width - (ev.clientX - rect.left), (1 - q.y) / 2 * rect.height - (ev.clientY - rect.top));
+    if (d < bd) { bd = d; best = p; } }
+  if (best) pickMode.fnPoint(best.slice()); else status("グリッド交点の近くをクリックしてください");
+};
+const _drawExtras0 = drawExtras;
+drawExtras = function () {                              // eslint-disable-line no-func-assign
+  _drawExtras0();
+  const g = model.grid; if (!g || g.on === false || !g.xs.length || !g.ys.length) return;
+  const x0 = Math.min(...g.xs), x1 = Math.max(...g.xs), y0 = Math.min(...g.ys), y1 = Math.max(...g.ys);
+  for (const x of g.xs) G.extra.add(line([V([x, y0, g.z]), V([x, y1, g.z])], 0x94a3b8, 0.7));
+  for (const y of g.ys) G.extra.add(line([V([x0, y, g.z]), V([x1, y, g.z])], 0x94a3b8, 0.7));
+};
+const _extraLabels0 = extraLabels;
+extraLabels = function () {                             // eslint-disable-line no-func-assign
+  _extraLabels0();
+  const g = model.grid; if (!g || g.on === false || !g.xs.length || !g.ys.length) return;
+  const y0 = Math.min(...g.ys), x0 = Math.min(...g.xs);
+  g.xs.forEach((x, i) => addLabel(V([x, y0, g.z]), `X${i + 1}`, "lb-grid"));
+  g.ys.forEach((y, i) => addLabel(V([x0, y, g.z]), `Y${i + 1}`, "lb-grid"));
+};
+
+// ---- 節点テーブル・要素テーブル（編集して反映） ----
+function editTable(kind) {
+  const filt = $("tblSelOnly") && $("tblSelOnly").checked;
+  if (kind === "n") {
+    let keys = Object.keys(model.nodes).map(Number).sort((a, b) => a - b); if (filt && sel.nodes.size) keys = keys.filter(k => sel.nodes.has(k));
+    const over = keys.length > 3000; keys = keys.slice(0, 3000);
+    return `<div class="note"><b>節点テーブル</b>（${uL()}）　セルを書き換えて「反映」。新しい番号の行を足すと節点を追加。<label><input type="checkbox" id="tblSelOnly"${filt ? " checked" : ""}> 選択中だけ</label> <button id="tblApply" class="sbtn">反映</button> <button id="tblAdd" class="sbtn">行を追加</button>${over ? " （先頭 3000 行）" : ""}</div>`
+      + `<table class="gx et" data-k="n"><tr><th>節点</th><th>X</th><th>Y</th><th>Z</th></tr>${keys.map(k => `<tr><td contenteditable>${k}</td>${model.nodes[k].map(v => `<td contenteditable>${nf(cL(v))}</td>`).join("")}</tr>`).join("")}</table>`;
+  }
+  let els = model.elements.slice().sort((a, b) => a.id - b.id); if (filt && sel.elems.size) els = els.filter(e => sel.elems.has(e.id));
+  const over = els.length > 3000; els = els.slice(0, 3000);
+  return `<div class="note"><b>要素テーブル</b>　タイプ BEAM/TRUSS/TENSTR/COMPTR、材料・断面は番号、β は度。<label><input type="checkbox" id="tblSelOnly"${filt ? " checked" : ""}> 選択中だけ</label> <button id="tblApply" class="sbtn">反映</button> <button id="tblAdd" class="sbtn">行を追加</button>${over ? " （先頭 3000 行）" : ""}</div>`
+    + `<table class="gx et" data-k="e"><tr><th>要素</th><th>タイプ</th><th>材料</th><th>断面</th><th>β (度)</th><th>節点 i</th><th>節点 j</th><th>断面名</th></tr>${els.map(e => `<tr><td contenteditable>${e.id}</td><td contenteditable>${e.type}</td><td contenteditable>${e.mat}</td><td contenteditable>${e.sec}</td><td contenteditable>${nf(e.angle)}</td><td contenteditable>${e.n1}</td><td contenteditable>${e.n2}</td><td class="l">${esc(e.secName)}</td></tr>`).join("")}</table>`;
+}
+function bindEditTable(kind) {
+  const t = document.querySelector("table.et"); if (!t) return;
+  const orig = new Map([...t.rows].slice(1).map(r => [r, [...r.cells].map(c => c.textContent)]));
+  if ($("tblSelOnly")) $("tblSelOnly").onchange = () => renderTable();
+  $("tblAdd").onclick = () => { const r = t.insertRow(); const n = kind === "n" ? 4 : 7; for (let i = 0; i < n; i++) { const c = r.insertCell(); c.contentEditable = true; } r.cells[0].focus(); };
+  $("tblApply").onclick = async () => {
+    const rows = [];
+    for (const r of [...t.rows].slice(1)) { const v = [...r.cells].map(c => c.textContent.trim()); const o = orig.get(r);
+      if (o && v.every((x, i) => x === o[i].trim())) continue; if (!v[0]) continue;
+      if (kind === "n") rows.push([+v[0], toL(+v[1]), toL(+v[2]), toL(+v[3])]);
+      else rows.push([+v[0], v[1] || "BEAM", +v[2], +v[3], +(v[4] || 0), +v[5], +v[6]]); }
+    if (!rows.length) { msg("変更はありません"); return; }
+    if (await cmd(kind === "n" ? "node_edit" : "elem_edit", { rows })) showTab(kind === "n" ? "ntable" : "etable"); };
+}
+const _renderTable0 = renderTable;
+renderTable = function () {                             // eslint-disable-line no-func-assign
+  if (tab === "ntable" || tab === "etable") { const k = tab === "ntable" ? "n" : "e"; $("resBody").innerHTML = editTable(k); bindEditTable(k); return; }
+  _renderTable0();
+};
+
+// ---- キー操作（Gen NX のショートカット） ----
+document.addEventListener("keydown", ev => {
+  if (/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName) || ev.target.isContentEditable) return;
+  const k = ev.key.toLowerCase();
+  if (ev.ctrlKey && ev.shiftKey && k === "a") { ev.preventDefault(); $("btnSelAll").click(); }
+  else if (ev.ctrlKey && ev.altKey && k === "1") { ev.preventDefault(); openDlg("nodeAdd"); }
+  else if (ev.altKey && !ev.ctrlKey && k === "1") { ev.preventDefault(); openDlg("elemAdd"); }
+  else if (ev.ctrlKey && ev.altKey && k === "3") { ev.preventDefault(); openDlg("nodeMove"); }
+  else if (ev.altKey && !ev.ctrlKey && k === "3") { ev.preventDefault(); openDlg("elemMove"); }
+  else if (ev.altKey && !ev.ctrlKey && k === "5") { ev.preventDefault(); openDlg("extrude"); }
+  else if (ev.altKey && !ev.ctrlKey && k === "7") { ev.preventDefault(); openDlg("divide"); }
+  else if (ev.altKey && !ev.ctrlKey && k === "8") { ev.preventDefault(); openDlg("intersect"); }
+  else if (ev.key === "F10") { ev.preventDefault(); openDlg("story"); }
+});
+window.addEventListener("load", () => {
+  $("btnSelInv") && ($("btnSelInv").onclick = invertSel);
+  $("btnSelPrev") && ($("btnSelPrev").onclick = prevSel);
+});

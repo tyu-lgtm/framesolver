@@ -139,7 +139,10 @@ function refreshModelUI(keepView) {
   if (!keepView && !Object.keys(model.nodes).length) setView("iso");
 }
 function V(a) { return new THREE.Vector3(a[0], a[1], a[2]); }
-function bounds() { const b = new THREE.Box3(); for (const k in model.nodes) b.expandByPoint(V(model.nodes[k])); return b; }
+function bounds() { const b = new THREE.Box3(); for (const k in model.nodes) b.expandByPoint(V(model.nodes[k]));
+  const g = model.grid; if (g && g.on !== false && g.xs && g.xs.length && g.ys.length) for (const x of [Math.min(...g.xs), Math.max(...g.xs)]) for (const y of [Math.min(...g.ys), Math.max(...g.ys)]) b.expandByPoint(V([x, y, g.z]));
+  if (b.isEmpty()) b.expandByPoint(V([0, 0, 0])).expandByPoint(V([6000, 6000, 3000]));
+  return b; }
 function span() { return bounds().getSize(new THREE.Vector3()).length() || 1000; }
 function nodeP(k) { return V(model.nodes[k]); }
 

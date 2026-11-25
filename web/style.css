@@ -137,3 +137,14 @@ td.good { color: #166534; }
 .modechip.post { background: #fde2e1; color: #9b1c1c; }
 .chk2 { display: inline-flex; align-items: center; gap: 3px; margin: 2px 6px 2px 0; cursor: pointer; }
 .warn button { font-size: 11px; }
+
+.ritems.grid2 { display: grid; grid-auto-flow: column; grid-template-rows: 1fr 1fr; gap: 3px 4px; align-content: center; }
+.rbtn.sm { padding: 3px 9px; font-size: 11.5px; }
+.lb-grid { color: #64748b; font-weight: 600; font-size: 10.5px; }
+table.et td[contenteditable] { background: #fffef5; outline: none; min-width: 40px; }
+table.et td[contenteditable]:focus { background: #fff3c4; }
+#main { grid-template-columns: 310px minmax(0, 1fr) 260px; }
+.fr input.n { width: 0; min-width: 0; flex: 1; }
+.fr > label.k { width: 92px; }
+#dlgBody { overflow-x: hidden; }
+#btabs { overflow-x: auto; } .btab { white-space: nowrap; flex: none; }

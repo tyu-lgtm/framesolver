@@ -74,6 +74,8 @@ def to_dict(m: Model):
                    for k, v in m.combos.items()},
         "nodal_masses": {str(k): list(map(float, v)) for k, v in m.nodal_masses.items()},
         "selfweight_mass": m.selfweight_mass,
+        "groups": copy.deepcopy(getattr(m, "groups", {}) or {}),
+        "grid": copy.deepcopy(getattr(m, "grid", None)),
         "load_mass": {"items": [list(t) for t in m.load_mass.get("items", [])],
                       "dirs": list(m.load_mass.get("dirs", [True, True, False]))},
     }
@@ -118,6 +120,8 @@ def from_dict(d) -> Model:
     for k, v in d.get("nodal_masses", {}).items():
         m.add_nodal_mass(int(k), *v)
     m.selfweight_mass = d.get("selfweight_mass", True)
+    m.groups = copy.deepcopy(d.get("groups", {}) or {})
+    m.grid = copy.deepcopy(d.get("grid"))
     lm = d.get("load_mass") or {}
     m.load_mass = {"items": [tuple(t) for t in lm.get("items", [])], "dirs": lm.get("dirs", [True, True, False])}
     m.invalidate()
@@ -199,11 +203,36 @@ def _next(d):
 
 
 def _find_node(m, p, tol):
-    p = np.asarray(p, float)
-    for k, q in m.nodes.items():
-        if np.linalg.norm(np.asarray(q) - p) <= tol:
-            return k
-    return None
+    if not m.nodes:
+        return None
+    ids = list(m.nodes)
+    P = np.array([m.nodes[k] for k in ids], float)
+    d = np.linalg.norm(P - np.asarray(p, float), axis=1)
+    i = int(np.argmin(d))
+    return ids[i] if d[i] <= tol else None
+
+
+def _next_node(m):
+    """新しい節点番号: 開始番号（Gen NX の「開始節点番号」）以上で空いている番号。既定は最大 + 1。"""
+    st = getattr(m, "_nstart", None)
+    if not st:
+        return _next(m.nodes)
+    k = int(st)
+    while k in m.nodes:
+        k += 1
+    m._nstart = k + 1
+    return k
+
+
+def _next_elem(m):
+    st = getattr(m, "_estart", None)
+    if not st:
+        return _next(m.elements)
+    k = int(st)
+    while k in m.elements:
+        k += 1
+    m._estart = k + 1
+    return k
 
 
 def _node_at(m, p, tol, merge=True):
@@ -211,7 +240,7 @@ def _node_at(m, p, tol, merge=True):
         k = _find_node(m, p, tol)
         if k is not None:
             return k, False
-    k = _next(m.nodes); m.add_node(k, *p)
+    k = _next_node(m); m.add_node(k, *p)
     return k, True
 
 
@@ -240,7 +269,7 @@ def _add_elem(m, a, b, mat, sec, etype="BEAM", angle=0.0):
     old = _elem_exists(m, a, b)
     if old is not None:
         return None
-    eid = _next(m.elements)
+    eid = _next_elem(m)
     m.add_element(eid, a, b, int(mat), int(sec), etype, float(angle))
     return eid
 
@@ -276,7 +305,12 @@ def apply(m: Model, op: str, a: dict):
     fn = COMMANDS.get(op)
     if fn is None:
         raise ValueError(f"不明なコマンド {op}")
-    msg = fn(m, a)
+    m._nstart = int(a["nstart"]) if a.get("nstart") not in (None, "") else None
+    m._estart = int(a["estart"]) if a.get("estart") not in (None, "") else None
+    try:
+        msg = fn(m, a)
+    finally:
+        m._nstart = m._estart = None
     m.invalidate()
     return msg
 
@@ -409,7 +443,7 @@ def c_elem_divide(m, a):
                 if fx:
                     e.fixity = list(fx[:6]) + [0.0] * 6
             else:
-                ne = _next(m.elements)
+                ne = _next_elem(m)
                 m.add_element(ne, chain[i], chain[i + 1], e.mat, e.sec, e.type, e.angle)
                 pieces.append(m.elements[ne]); made += 1
         pieces[-1].release_j = rj
@@ -871,3 +905,506 @@ COMMANDS = {
     "combo_set": c_combo_set, "combo_delete": c_combo_delete,
     "nodal_mass": c_nodal_mass, "mass_options": c_mass_options, "set_name": c_set_name,
 }
+
+
+# =====================================================================
+# 編集（Gen NX の 節点/要素 > コピー/移動・回転・ミラー・分割・マージ・交差点で要素分割・番号整列）
+# =====================================================================
+def _unit(v):
+    v = np.asarray(v, float); n = np.linalg.norm(v)
+    if n < 1e-12:
+        raise ValueError("方向ベクトルが 0 です")
+    return v / n
+
+
+def _rotmat(axis, ang):
+    k = _unit(axis); a = math.radians(ang)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    return np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K
+
+
+def transforms(a):
+    """Gen NX のコピー/移動・回転・ミラーの入力 → 各回の座標変換（累積）の関数リスト。"""
+    kind = a.get("kind", "translate")
+    if kind == "translate":
+        if a.get("how") == "any":
+            ax = a.get("axis", "x")
+            v = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}.get(ax) or [a.get("vx", 0), a.get("vy", 0), a.get("vz", 0)]
+            v = _unit(v)
+            offs = np.cumsum(parse_spacing(a["dists"]))
+            return [(lambda p, o=o: np.asarray(p) + v * o) for o in offs]
+        d = np.array([a.get("dx", 0), a.get("dy", 0), a.get("dz", 0)], float)
+        return [(lambda p, i=i: np.asarray(p) + d * i) for i in range(1, int(a.get("n", 1) or 1) + 1)]
+    if kind == "rotate":
+        if a.get("axis") == "v":
+            p0 = np.array(a["p1"], float); ax = np.array(a["p2"], float) - p0
+        else:
+            p0 = np.array([a.get("px", 0), a.get("py", 0), a.get("pz", 0)], float)
+            ax = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}[a.get("axis", "z")]
+        if a.get("how") == "any":
+            angs = np.cumsum(parse_spacing(a["angles"]))
+        else:
+            angs = [float(a["angle"]) * i for i in range(1, int(a.get("n", 1) or 1) + 1)]
+        return [(lambda p, R=_rotmat(ax, g): p0 + R @ (np.asarray(p) - p0)) for g in angs]
+    if kind == "mirror":
+        pl = a.get("plane", "yz")
+        if pl == "3pt":
+            p1, p2, p3 = (np.array(a[k], float) for k in ("p1", "p2", "p3"))
+            nrm = _unit(np.cross(p2 - p1, p3 - p1)); o = p1
+        else:
+            nrm = np.array({"yz": [1, 0, 0], "zx": [0, 1, 0], "xy": [0, 0, 1]}[pl], float)
+            o = nrm * float(a.get("c", 0))
+        return [lambda p: np.asarray(p) - 2 * ((np.asarray(p) - o) @ nrm) * nrm]
+    raise ValueError(f"変換 {kind} は未対応")
+
+
+def _copy_node_attrs(m, src, dst):
+    if src in m.supports:
+        m.supports[dst] = list(m.supports[src])
+    if src in m.springs:
+        m.springs[dst] = np.array(m.springs[src])
+    if src in m.nodal_masses:
+        m.nodal_masses[dst] = np.array(m.nodal_masses[src])
+    for (lc, n), v in list(m.nodal_loads.items()):
+        if n == src:
+            m.nodal_loads[(lc, dst)] = np.array(v)
+
+
+def _merge_into(m, keep, drop):
+    """節点 drop を keep に統合（要素・属性を付け替え、つぶれた要素は削除）。"""
+    if keep == drop or drop not in m.nodes:
+        return
+    for e in list(m.elements.values()):
+        if e.n1 == drop:
+            e.n1 = keep
+        if e.n2 == drop:
+            e.n2 = keep
+        if e.n1 == e.n2:
+            _remove_elem(m, e.id)
+    if drop in m.supports:
+        old = m.supports.get(keep, [False] * 6)
+        m.supports[keep] = [x or y for x, y in zip(old, m.supports.pop(drop))]
+    if drop in m.springs:
+        m.springs[keep] = m.springs.get(keep, np.zeros(6)) + m.springs.pop(drop)
+    if drop in m.nodal_masses:
+        m.nodal_masses[keep] = m.nodal_masses.get(keep, np.zeros(3)) + m.nodal_masses.pop(drop)
+    for (lc, n) in [k for k in m.nodal_loads if k[1] == drop]:
+        v = m.nodal_loads.pop((lc, n))
+        m.nodal_loads[(lc, keep)] = m.nodal_loads.get((lc, keep), np.zeros(6)) + v
+    for lk in m.rigid_links:
+        if lk["master"] == drop:
+            lk["master"] = keep
+        lk["slaves"] = [keep if s == drop else s for s in lk["slaves"] if (keep if s == drop else s) != lk["master"]]
+    for fl in m.floor_loads:
+        fl["nodes"] = [keep if k == drop else k for k in fl["nodes"]]
+    m.nodes.pop(drop, None)
+
+
+def _split_elem(m, eid, fracs, tol):
+    """要素を i 端からの比率 fracs（0<f<1）の位置で分割。梁荷重・端部結合を振り分ける。戻り値: 新しい節点の番号。"""
+    e = m.elements[eid]
+    fr = sorted({round(float(f), 12) for f in fracs if 1e-9 < f < 1 - 1e-9})
+    if not fr:
+        return []
+    p1, p2 = np.asarray(m.nodes[e.n1]), np.asarray(m.nodes[e.n2])
+    L = float(np.linalg.norm(p2 - p1))
+    chain = [e.n1] + [_node_at(m, p1 + (p2 - p1) * f, tol)[0] for f in fr] + [e.n2]
+    cuts = [0.0] + [f * L for f in fr] + [L]
+    loads = [b for b in m.beam_loads if b.elem_id == eid]
+    m.beam_loads = [b for b in m.beam_loads if b.elem_id != eid]
+    ri, rj, fx = e.release_i, e.release_j, e.fixity
+    pieces = [e]
+    e.n2 = chain[1]; e.release_j = None
+    for i in range(1, len(chain) - 1):
+        ne = _next_elem(m)
+        m.add_element(ne, chain[i], chain[i + 1], e.mat, e.sec, e.type, e.angle)
+        pieces.append(m.elements[ne])
+    e.release_i = ri; pieces[-1].release_j = rj
+    if fx:
+        e.fixity = list(fx[:6]) + [0.0] * 6
+        pieces[-1].fixity = [0.0] * 6 + list(fx[6:])
+    n = len(pieces)
+    for b in loads:
+        for i, pe in enumerate(pieces):
+            s0, s1 = cuts[i], cuts[i + 1]
+            if b.type == "UNIFORM":
+                m.beam_loads.append(BeamLoad(b.lc, pe.id, b.w, b.direction, "UNIFORM", projection=b.projection))
+            elif b.type == "POINT":
+                if s0 - 1e-9 <= b.a < s1 - 1e-9 or (i == n - 1 and abs(b.a - L) < 1e-9):
+                    m.beam_loads.append(BeamLoad(b.lc, pe.id, b.w, b.direction, "POINT", a=b.a - s0, projection=b.projection))
+            else:
+                bb = L if b.b is None else b.b
+                lo, hi = max(b.a, s0), min(bb, s1)
+                if hi - lo > 1e-9:
+                    w2 = b.w if b.w2 is None else b.w2
+                    f = lambda s, b=b, bb=bb, w2=w2: b.w + (w2 - b.w) * (s - b.a) / (bb - b.a)  # noqa: E731
+                    m.beam_loads.append(BeamLoad(b.lc, pe.id, f(lo), b.direction, "LINEAR", a=lo - s0, b=hi - s0,
+                                                 w2=f(hi), projection=b.projection))
+    return chain[1:-1]
+
+
+def _split_at_nodes(m, nodes, tol):
+    """節点が既存の線要素の途中にあれば、そこで要素を分割（Gen NX「交差点で要素分割」の節点版）。"""
+    cnt = 0
+    for k in nodes:
+        if k not in m.nodes:
+            continue
+        p = np.asarray(m.nodes[k])
+        for e in list(m.elements.values()):
+            if k in (e.n1, e.n2):
+                continue
+            a, b = np.asarray(m.nodes[e.n1]), np.asarray(m.nodes[e.n2])
+            ab = b - a; L2 = ab @ ab
+            if L2 <= 0:
+                continue
+            t = (p - a) @ ab / L2
+            if 1e-9 < t < 1 - 1e-9 and np.linalg.norm(a + t * ab - p) <= tol:
+                _split_elem(m, e.id, [t], tol); cnt += 1
+                break
+    return cnt
+
+
+def c_node_transform(m, a):
+    """節点のコピー/移動・回転・ミラー。"""
+    ids = [int(i) for i in a["ids"] if int(i) in m.nodes]
+    if not ids:
+        raise ValueError("節点を選択してください")
+    tol = float(a.get("tol") or 0) or _tol(m)
+    fs = transforms(a)
+    mode = a.get("mode", "copy")
+    merge = a.get("merge", True)
+    made = set()
+    if mode == "move":
+        f = fs[-1]
+        for k in ids:
+            m.nodes[k] = tuple(map(float, f(m.nodes[k])))
+        if merge:                       # 移動先に既存の節点があれば統合（重複節点のマージ）
+            for k in ids:
+                if k not in m.nodes:
+                    continue
+                for j, pj in list(m.nodes.items()):
+                    if j != k and np.linalg.norm(np.subtract(pj, m.nodes[k])) <= tol:
+                        _merge_into(m, j, k); break
+        made = set(ids)
+    else:
+        for f in fs:
+            for k in ids:
+                q, new = _node_at(m, f(m.nodes[k]), tol, merge)
+                if a.get("copy_attr", True) and q != k:
+                    _copy_node_attrs(m, k, q)
+                made.add(q)
+    sp = _split_at_nodes(m, made, tol) if a.get("intersect", True) else 0
+    what = {"translate": "コピー/移動", "rotate": "回転", "mirror": "ミラー"}[a.get("kind", "translate")]
+    return f"節点{what}（{'移動' if mode == 'move' else 'コピー'}）: {len(ids)} 個" + \
+        (f" → {len(made)} 個" if mode != "move" else "") + (f"、交差点で要素分割 {sp}" if sp else "")
+
+
+def c_elem_transform(m, a):
+    """要素のコピー/移動・回転・ミラー（Gen NX と同じく、移動でも節点は新しく作る）。"""
+    ids = [int(i) for i in a["ids"] if int(i) in m.elements]
+    if not ids:
+        raise ValueError("要素を選択してください")
+    tol = float(a.get("tol") or 0) or _tol(m)
+    fs = transforms(a)
+    mode = a.get("mode", "copy")
+    nodes = sorted({x for e in ids for x in (m.elements[e].n1, m.elements[e].n2)})
+    made_nodes, made = set(), 0
+    if mode == "move":
+        f = fs[-1]
+        mp = {k: _node_at(m, f(m.nodes[k]), tol)[0] for k in nodes}
+        for k, q in mp.items():
+            if a.get("copy_node_attr", False) and q != k:
+                _copy_node_attrs(m, k, q)
+        for eid in ids:
+            e = m.elements[eid]
+            e.n1, e.n2 = mp[e.n1], mp[e.n2]
+        made_nodes = set(mp.values())
+        freed = 0
+        if a.get("free_delete", True):
+            used = _used_nodes(m)
+            for k in nodes:
+                if k not in used and k not in made_nodes and not m.supports.get(k) and not any(n == k for _, n in m.nodal_loads):
+                    _remove_node(m, k); freed += 1
+        sp = _split_at_nodes(m, made_nodes, tol) if a.get("intersect", True) else 0
+        return f"要素移動: {len(ids)} 個" + (f"（自由節点 {freed} 個を削除）" if freed else "") + (f"、交差点で要素分割 {sp}" if sp else "")
+    for f in fs:
+        mp = {k: _node_at(m, f(m.nodes[k]), tol)[0] for k in nodes}
+        if a.get("copy_node_attr", False):
+            for k, q in mp.items():
+                if q != k:
+                    _copy_node_attrs(m, k, q)
+        made_nodes |= set(mp.values())
+        for eid in ids:
+            e = m.elements[eid]
+            new = _add_elem(m, mp[e.n1], mp[e.n2], e.mat, e.sec, e.type, e.angle)
+            if not new:
+                continue
+            made += 1
+            ne = m.elements[new]
+            if a.get("copy_elem_attr", True):
+                ne.release_i, ne.release_j = copy.copy(e.release_i), copy.copy(e.release_j)
+                ne.fixity = copy.copy(e.fixity)
+                for b in [b for b in m.beam_loads if b.elem_id == eid]:
+                    nb = copy.copy(b); nb.elem_id = new; m.beam_loads.append(nb)
+    sp = _split_at_nodes(m, made_nodes, tol) if a.get("intersect", True) else 0
+    what = {"translate": "コピー", "rotate": "回転コピー", "mirror": "ミラーコピー"}[a.get("kind", "translate")]
+    return f"要素{what}: {made} 個を生成" + (f"、交差点で要素分割 {sp}" if sp else "")
+
+
+def c_elem_divide2(m, a):
+    """要素分割（等間隔・任意間隔・比率）。"""
+    ids = [int(i) for i in a["ids"] if int(i) in m.elements]
+    tol = _tol(m); made = 0
+    for eid in ids:
+        e = m.elements[eid]
+        L = float(np.linalg.norm(np.subtract(m.nodes[e.n2], m.nodes[e.n1])))
+        how = a.get("how", "equal")
+        if how == "any":
+            fr = list(np.cumsum(parse_spacing(a["dists"])) / L)
+        elif how == "ratio":
+            fr = list(np.cumsum([float(x) for x in re.split(r"[,\s]+", str(a["ratios"]).strip()) if x]))
+        else:
+            n = int(a.get("n", 2))
+            if n < 2:
+                raise ValueError("分割数は 2 以上")
+            fr = [i / n for i in range(1, n)]
+        made += len(_split_elem(m, eid, fr, tol))
+    return f"要素分割: {len(ids)} 個（節点 {made} 個を追加）"
+
+
+def c_node_divide(m, a):
+    """節点分割: 2 節点の間に節点を作る（等間隔・任意間隔）。"""
+    n1, n2 = int(a["n1"]), int(a["n2"])
+    p1, p2 = np.asarray(m.nodes[n1]), np.asarray(m.nodes[n2])
+    L = float(np.linalg.norm(p2 - p1)); tol = _tol(m)
+    if a.get("how") == "any":
+        fr = list(np.cumsum(parse_spacing(a["dists"])) / L)
+    else:
+        n = int(a.get("n", 2)); fr = [i / n for i in range(1, n)]
+    made = [_node_at(m, p1 + (p2 - p1) * f, tol, a.get("merge", True))[0] for f in fr if 0 < f < 1]
+    sp = _split_at_nodes(m, made, tol) if a.get("intersect", True) else 0
+    return f"節点分割: {len(made)} 個を生成" + (f"、交差点で要素分割 {sp}" if sp else "")
+
+
+def c_node_merge(m, a):
+    """節点マージ: 許容誤差内の節点を、先に入力された（番号の小さい）節点へ統合。"""
+    tol = float(a.get("tol") or 0) or _tol(m)
+    ids = sorted(int(i) for i in a["ids"]) if a.get("ids") else sorted(m.nodes)
+    ids = [k for k in ids if k in m.nodes]
+    P = np.array([m.nodes[k] for k in ids], float) if ids else np.zeros((0, 3))
+    gone = set(); cnt = 0
+    for i, k in enumerate(ids):
+        if k in gone:
+            continue
+        d = np.linalg.norm(P[i + 1:] - P[i], axis=1)
+        for j in np.where(d <= tol)[0]:
+            kk = ids[i + 1 + j]
+            if kk in gone:
+                continue
+            _merge_into(m, k, kk); gone.add(kk); cnt += 1
+    return f"節点マージ: {cnt} 個を統合（許容誤差 {tol:g} mm）"
+
+
+def c_elem_merge(m, a):
+    """要素マージ: 一直線に続く 2 つ以上の線要素（材料・断面・タイプ・β が同じ）を 1 つに統合。"""
+    ids = set(int(i) for i in a["ids"]) if a.get("ids") else set(m.elements)
+    tol_ang = math.radians(float(a.get("angle_tol", 0.5)))
+    merged = 0
+    changed = True
+    while changed:
+        changed = False
+        deg = {}
+        for e in m.elements.values():
+            deg[e.n1] = deg.get(e.n1, 0) + 1; deg[e.n2] = deg.get(e.n2, 0) + 1
+        for e in list(m.elements.values()):
+            if e.id not in ids or e.id not in m.elements:
+                continue
+            k = e.n2
+            if deg.get(k) != 2 or m.supports.get(k) or k in m.springs or any(n == k for _, n in m.nodal_loads) \
+                    or k in m.nodal_masses or any(k == lk["master"] or k in lk["slaves"] for lk in m.rigid_links):
+                continue
+            f = next((x for x in m.elements.values() if x.id != e.id and k in (x.n1, x.n2) and x.id in ids), None)
+            if f is None or (f.mat, f.sec, f.type, f.angle) != (e.mat, e.sec, e.type, e.angle):
+                continue
+            if (e.release_j and any(e.release_j)) or (f.n1 == k and f.release_i and any(f.release_i)) \
+                    or (f.n2 == k and f.release_j and any(f.release_j)):
+                continue
+            pa, pk = np.asarray(m.nodes[e.n1]), np.asarray(m.nodes[k])
+            far = f.n2 if f.n1 == k else f.n1
+            pb = np.asarray(m.nodes[far])
+            u, v = pk - pa, pb - pk
+            if math.acos(max(-1.0, min(1.0, (u @ v) / (np.linalg.norm(u) * np.linalg.norm(v))))) > tol_ang:
+                continue
+            L1, L2 = float(np.linalg.norm(u)), float(np.linalg.norm(v))
+            # 梁荷重を統合後の要素へ（i 端からの距離に直す）
+            for b in [b for b in m.beam_loads if b.elem_id in (e.id, f.id)]:
+                m.beam_loads.remove(b)
+                rev = (b.elem_id == f.id and f.n2 == k)
+                off = 0.0 if b.elem_id == e.id else L1
+                Lb = L1 if b.elem_id == e.id else L2
+                if b.type == "UNIFORM":
+                    nb = BeamLoad(b.lc, e.id, b.w, b.direction, "LINEAR", a=off, b=off + Lb, w2=b.w, projection=b.projection)
+                elif b.type == "POINT":
+                    nb = BeamLoad(b.lc, e.id, b.w, b.direction, "POINT", a=off + ((Lb - b.a) if rev else b.a), projection=b.projection)
+                else:
+                    bb = Lb if b.b is None else b.b; w2 = b.w if b.w2 is None else b.w2
+                    if rev:
+                        nb = BeamLoad(b.lc, e.id, w2, b.direction, "LINEAR", a=off + Lb - bb, b=off + Lb - b.a, w2=b.w, projection=b.projection)
+                    else:
+                        nb = BeamLoad(b.lc, e.id, b.w, b.direction, "LINEAR", a=off + b.a, b=off + bb, w2=w2, projection=b.projection)
+                if (b.direction.startswith("local")) and rev:
+                    nb.w, nb.w2 = -nb.w, -(nb.w2 if nb.w2 is not None else nb.w)
+                m.beam_loads.append(nb)
+            e.release_j = (f.release_j if f.n1 == k else f.release_i)
+            e.n2 = far
+            m.elements.pop(f.id)
+            _remove_node(m, k)
+            merged += 1; changed = True
+            break
+    # 同じ要素の UNIFORM 片が全長を覆っていれば UNIFORM に戻す
+    for e in m.elements.values():
+        L = float(np.linalg.norm(np.subtract(m.nodes[e.n2], m.nodes[e.n1])))
+        grp = {}
+        for b in m.beam_loads:
+            if b.elem_id == e.id and b.type == "LINEAR" and b.w2 == b.w:
+                grp.setdefault((b.lc, b.direction, b.w, b.projection), []).append(b)
+        for (lc, d, w, pj), lst in grp.items():
+            segs = sorted((b.a, b.b) for b in lst)
+            if abs(segs[0][0]) < 1e-6 and abs(segs[-1][1] - L) < 1e-6 and all(abs(segs[i][1] - segs[i + 1][0]) < 1e-6 for i in range(len(segs) - 1)):
+                for b in lst:
+                    m.beam_loads.remove(b)
+                m.beam_loads.append(BeamLoad(lc, e.id, w, d, "UNIFORM", projection=pj))
+    return f"要素マージ: {merged} 箇所を統合"
+
+
+def c_elem_intersect(m, a):
+    """交差点で要素分割: 交差する線要素の交点に節点を作り、両方の要素を分割。"""
+    tol = float(a.get("tol") or 0) or _tol(m)
+    ids = [int(i) for i in a["ids"]] if a.get("ids") else list(m.elements)
+    ids = [i for i in ids if i in m.elements]
+    pts = []
+    for ii, i in enumerate(ids):
+        ei = m.elements[i]
+        p1, p2 = np.asarray(m.nodes[ei.n1]), np.asarray(m.nodes[ei.n2])
+        for j in ids[ii + 1:]:
+            ej = m.elements[j]
+            if {ei.n1, ei.n2} & {ej.n1, ej.n2}:
+                continue
+            q1, q2 = np.asarray(m.nodes[ej.n1]), np.asarray(m.nodes[ej.n2])
+            d1, d2, r = p2 - p1, q2 - q1, p1 - q1
+            A = np.array([[d1 @ d1, -d1 @ d2], [d1 @ d2, -d2 @ d2]]); bvec = np.array([-d1 @ r, -d2 @ r])
+            if abs(np.linalg.det(A)) < 1e-12:
+                continue
+            s, t = np.linalg.solve(A, bvec)
+            if -1e-9 <= s <= 1 + 1e-9 and -1e-9 <= t <= 1 + 1e-9:
+                x1, x2 = p1 + s * d1, q1 + t * d2
+                if np.linalg.norm(x1 - x2) <= tol and (1e-9 < s < 1 - 1e-9 or 1e-9 < t < 1 - 1e-9):
+                    pts.append((x1 + x2) / 2)
+    made = set()
+    for p in pts:
+        made.add(_node_at(m, p, tol)[0])
+    sp = 0
+    for _ in range(3):                  # 1 つの要素に交点が複数あるときのため繰り返す
+        c = _split_at_nodes(m, made, tol); sp += c
+        if not c:
+            break
+    return f"交差点で要素分割: 交点 {len(made)} 個、分割 {sp} 回"
+
+
+def c_renumber(m, a):
+    """番号整列（節点・要素）: 未使用の番号を詰め、座標の優先順位（例 'ZYX' = Z→Y→X の順に並べる）で振り直す。"""
+    order = (a.get("order") or "ZYX").upper()
+    idx = {"X": 0, "Y": 1, "Z": 2}
+    target = a.get("target", "node")
+    start = int(a.get("start") or 1)
+    tolr = _tol(m)
+    key = lambda p: tuple(round(p[idx[c]] / tolr) for c in order)  # noqa: E731
+    if target == "node":
+        old = sorted(m.nodes, key=lambda k: key(m.nodes[k]))
+        mp = {k: start + i for i, k in enumerate(old)}
+        m.nodes = {mp[k]: m.nodes[k] for k in old}
+        for e in m.elements.values():
+            e.n1, e.n2 = mp[e.n1], mp[e.n2]
+        m.supports = {mp[k]: v for k, v in m.supports.items()}
+        m.springs = {mp[k]: v for k, v in m.springs.items()}
+        m.nodal_masses = {mp[k]: v for k, v in m.nodal_masses.items()}
+        m.nodal_loads = {(lc, mp[n]): v for (lc, n), v in m.nodal_loads.items()}
+        for lk in m.rigid_links:
+            lk["master"] = mp[lk["master"]]; lk["slaves"] = [mp[s] for s in lk["slaves"]]
+        for fl in m.floor_loads:
+            fl["nodes"] = [mp[k] for k in fl["nodes"]]
+        return f"節点番号の整列: {len(mp)} 個（優先順位 {order}、開始 {start}）"
+    mid = lambda e: np.add(m.nodes[e.n1], m.nodes[e.n2]) / 2  # noqa: E731
+    old = sorted(m.elements, key=lambda k: key(mid(m.elements[k])))
+    mp = {k: start + i for i, k in enumerate(old)}
+    new = {}
+    for k in old:
+        e = m.elements[k]; e.id = mp[k]; new[mp[k]] = e
+    m.elements = new
+    for b in m.beam_loads:
+        b.elem_id = mp[b.elem_id]
+    return f"要素番号の整列: {len(mp)} 個（優先順位 {order}、開始 {start}）"
+
+
+def c_node_delete2(m, a):
+    ids = [int(i) for i in a["ids"] if int(i) in m.nodes]
+    if a.get("free_only"):
+        used = _used_nodes(m)
+        ids = [k for k in ids if k not in used and not m.supports.get(k) and k not in m.springs
+               and not any(n == k for _, n in m.nodal_loads) and k not in m.nodal_masses]
+    for k in ids:
+        _remove_node(m, k)
+    return f"節点削除: {len(ids)} 個" + ("（自由節点のみ）" if a.get("free_only") else "（つながる要素・荷重・境界条件も削除）")
+
+
+def c_node_edit(m, a):
+    """節点テーブルの編集（座標の変更）。rows: [[番号, x, y, z], ...]。新しい番号なら節点を追加。"""
+    for r in a["rows"]:
+        k = int(r[0]); m.add_node(k, float(r[1]), float(r[2]), float(r[3]))
+    return f"節点テーブル: {len(a['rows'])} 行を反映"
+
+
+def c_elem_edit(m, a):
+    """要素テーブルの編集。rows: [[番号, タイプ, 材料, 断面, β, i, j], ...]。"""
+    for r in a["rows"]:
+        eid, t, mat, sec, ang, n1, n2 = int(r[0]), str(r[1]).upper(), int(r[2]), int(r[3]), float(r[4]), int(r[5]), int(r[6])
+        if t not in LINE_TYPES:
+            raise ValueError(f"要素 {eid}: タイプ {t} は未対応（BEAM・TRUSS・TENSTR・COMPTR）")
+        _check_ms(m, mat, sec)
+        if n1 not in m.nodes or n2 not in m.nodes or n1 == n2:
+            raise ValueError(f"要素 {eid}: 節点 {n1}, {n2} が正しくありません")
+        if eid in m.elements:
+            e = m.elements[eid]; e.type, e.mat, e.sec, e.angle, e.n1, e.n2 = t, mat, sec, ang, n1, n2
+        else:
+            m.add_element(eid, n1, n2, mat, sec, t, ang)
+    return f"要素テーブル: {len(a['rows'])} 行を反映"
+
+
+def c_group_set(m, a):
+    """節点/要素グループの定義（選択に使う）。"""
+    g = getattr(m, "groups", None)
+    if g is None:
+        m.groups = g = {}
+    name = a["name"].strip()
+    if a.get("mode") == "delete":
+        g.pop(name, None); return f"グループ {name} を削除"
+    g[name] = {"nodes": sorted(int(i) for i in a.get("nodes", [])), "elems": sorted(int(i) for i in a.get("elems", []))}
+    return f"グループ {name}: 節点 {len(g[name]['nodes'])}・要素 {len(g[name]['elems'])}"
+
+
+def c_grid_set(m, a):
+    """線グリッド（X・Y の位置、作業面の Z）。モデルと一緒に保存する。"""
+    m.grid = {"xs": [float(x) for x in a.get("xs", [])], "ys": [float(y) for y in a.get("ys", [])],
+              "z": float(a.get("z", 0.0)), "on": bool(a.get("on", True))}
+    return f"線グリッド: X {len(m.grid['xs'])} 本 × Y {len(m.grid['ys'])} 本（作業面 Z={m.grid['z']:g}）"
+
+
+COMMANDS.update({
+    "node_transform": c_node_transform, "elem_transform": c_elem_transform,
+    "node_translate": lambda m, a: c_node_transform(m, dict(a, kind="translate")),
+    "elem_translate": lambda m, a: c_elem_transform(m, dict(a, kind="translate")),
+    "elem_divide": c_elem_divide2, "node_divide": c_node_divide, "node_merge": c_node_merge,
+    "elem_merge": c_elem_merge, "elem_intersect": c_elem_intersect, "renumber": c_renumber,
+    "node_delete": c_node_delete2, "node_edit": c_node_edit, "elem_edit": c_elem_edit,
+    "group_set": c_group_set, "grid_set": c_grid_set,
+})

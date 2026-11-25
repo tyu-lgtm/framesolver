@@ -211,6 +211,8 @@ def model_geometry(m: Model):
                               "Asy": v.Asy, "Asz": v.Asz, "Zy": v.Zy, "Zz": v.Zz,
                               "shape": list(m.section_shapes[k]) if k in m.section_shapes else None}
                      for k, v in m.sections.items()},
+        "groups": getattr(m, "groups", {}) or {},
+        "grid": getattr(m, "grid", None),
         "path": STATE.get("path"),
         "can_undo": bool(STATE["hist"] and STATE["hist"].undo),
         "can_redo": bool(STATE["hist"] and STATE["hist"].redo),
