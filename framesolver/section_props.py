@@ -28,9 +28,14 @@ class Props:
     J: float
     cy: float = 0.0   # 図心（基準からのオフセット、必要時）
     cz: float = 0.0
+    Zy: float = 0.0   # 断面係数 = Iy / (z方向の最大縁距離)
+    Zz: float = 0.0   # 断面係数 = Iz / (y方向の最大縁距離)
 
     def as_tuple(self):
         return (self.A, self.Iy, self.Iz, self.J)
+
+    def full_tuple(self):
+        return (self.A, self.Iy, self.Iz, self.J, self.Zy, self.Zz)
 
 
 # ---- 矩形の集まりから A・図心・Iy・Iz を求める汎用ヘルパ ----
@@ -50,7 +55,11 @@ def _compose(rects):
     cz = sum(r.wy * r.hz * r.cz for r in rects) / A
     Iz = sum(r.hz * r.wy ** 3 / 12 + r.wy * r.hz * (r.cy - cy) ** 2 for r in rects)
     Iy = sum(r.wy * r.hz ** 3 / 12 + r.wy * r.hz * (r.cz - cz) ** 2 for r in rects)
-    return A, Iy, Iz, cy, cz
+    cymax = max(abs(r.cy + s * r.wy / 2 - cy) for r in rects for s in (-1, 1))
+    czmax = max(abs(r.cz + s * r.hz / 2 - cz) for r in rects for s in (-1, 1))
+    Zz = Iz / cymax if cymax else 0.0
+    Zy = Iy / czmax if czmax else 0.0
+    return A, Iy, Iz, cy, cz, Zy, Zz
 
 
 def _J_open_thin(segments):
@@ -67,7 +76,7 @@ def rectangle(b, h):
     a, bb = max(b, h) / 2, min(b, h) / 2       # 長半辺 a、短半辺 b
     # J = a b^3 (16/3 - 3.36 (b/a)(1 - b^4/(12 a^4)))  （中実矩形、便覧）
     J = a * bb ** 3 * (16 / 3 - 3.36 * (bb / a) * (1 - (bb ** 4) / (12 * a ** 4)))
-    return Props(A, Iy, Iz, J)
+    return Props(A, Iy, Iz, J, Zy=Iy / (h / 2), Zz=Iz / (b / 2))
 
 
 def circle(d):
@@ -75,7 +84,7 @@ def circle(d):
     A = math.pi * r ** 2
     I = math.pi * d ** 4 / 64
     J = math.pi * d ** 4 / 32
-    return Props(A, I, I, J)
+    return Props(A, I, I, J, Zy=I / r, Zz=I / r)
 
 
 def pipe(D, t):
@@ -84,7 +93,7 @@ def pipe(D, t):
     A = math.pi / 4 * (D ** 2 - d ** 2)
     I = math.pi / 64 * (D ** 4 - d ** 4)
     J = math.pi / 32 * (D ** 4 - d ** 4)   # 閉断面＝極二次モーメント
-    return Props(A, I, I, J)
+    return Props(A, I, I, J, Zy=I / (D / 2), Zz=I / (D / 2))
 
 
 # ================= 箱（閉断面） =================
@@ -100,7 +109,7 @@ def box(H, B, tw, tf=None):
     Am = bm * hm
     loop = 2 * (bm / tf + hm / tw)
     J = 4 * Am ** 2 / loop
-    return Props(A, Iy, Iz, J)
+    return Props(A, Iy, Iz, J, Zy=Iy / (H / 2), Zz=Iz / (B / 2))
 
 
 # ================= 開断面 =================
@@ -112,9 +121,9 @@ def h_section(H, B, tw, tf):
         _Rect(B, tf, 0, -(H - tf) / 2),    # 下フランジ
         _Rect(tw, hw, 0, 0),               # ウェブ
     ]
-    A, Iy, Iz, cy, cz = _compose(rects)
+    A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(B, tf), (B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J)
+    return Props(A, Iy, Iz, J, Zy=Zy, Zz=Zz)
 
 
 def tee(H, B, tw, tf):
@@ -124,9 +133,9 @@ def tee(H, B, tw, tf):
         _Rect(B, tf, 0, hw + tf / 2),
         _Rect(tw, hw, 0, hw / 2),
     ]
-    A, Iy, Iz, cy, cz = _compose(rects)
+    A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J, cz=cz)
+    return Props(A, Iy, Iz, J, cz=cz, Zy=Zy, Zz=Zz)
 
 
 def channel(H, B, tw, tf):
@@ -137,9 +146,9 @@ def channel(H, B, tw, tf):
         _Rect(B, tf, B / 2, -(H - tf) / 2),
         _Rect(tw, hw, tw / 2, 0),
     ]
-    A, Iy, Iz, cy, cz = _compose(rects)
+    A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(B, tf), (B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J, cy=cy)
+    return Props(A, Iy, Iz, J, cy=cy, Zy=Zy, Zz=Zz)
 
 
 def lip_channel(H, B, C, t):
@@ -155,9 +164,9 @@ def lip_channel(H, B, C, t):
         _Rect(t, c, B - t / 2, (H - t) / 2 - c / 2),   # 上リップ（下向き）
         _Rect(t, c, B - t / 2, -(H - t) / 2 + c / 2),  # 下リップ（上向き）
     ]
-    A, Iy, Iz, cy, cz = _compose(rects)
+    A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(h, t), (b, t), (b, t), (c, t), (c, t)])
-    return Props(A, Iy, Iz, J, cy=cy)
+    return Props(A, Iy, Iz, J, cy=cy, Zy=Zy, Zz=Zz)
 
 
 def angle(A_leg, B_leg, t):
@@ -166,9 +175,9 @@ def angle(A_leg, B_leg, t):
         _Rect(t, A_leg, t / 2, A_leg / 2),       # 縦脚
         _Rect(B_leg - t, t, t + (B_leg - t) / 2, t / 2),  # 横脚
     ]
-    A, Iy, Iz, cy, cz = _compose(rects)
+    A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(A_leg, t), (B_leg - t, t)])
-    return Props(A, Iy, Iz, J, cy=cy, cz=cz)
+    return Props(A, Iy, Iz, J, cy=cy, cz=cz, Zy=Zy, Zz=Zz)
 
 
 # ================= 名前からの寸法読み取り（簡易） =================

@@ -30,8 +30,8 @@ class Model:
     def add_material(self, mid, E, nu=0.3, G=None, density=0.0):
         self.materials[int(mid)] = Material(E, nu, G, density)
 
-    def add_section(self, sid, A, Iy, Iz, J, Asy=0.0, Asz=0.0):
-        self.sections[int(sid)] = Section(A, Iy, Iz, J, Asy, Asz)
+    def add_section(self, sid, A, Iy, Iz, J, Asy=0.0, Asz=0.0, Zy=0.0, Zz=0.0):
+        self.sections[int(sid)] = Section(A, Iy, Iz, J, Asy, Asz, Zy, Zz)
 
     def add_element(self, eid, n1, n2, mat, sec, etype="BEAM", angle=0.0,
                     release_i=None, release_j=None):
@@ -75,13 +75,15 @@ class Material:
 
 
 class Section:
-    def __init__(self, A, Iy, Iz, J, Asy=0.0, Asz=0.0):
+    def __init__(self, A, Iy, Iz, J, Asy=0.0, Asz=0.0, Zy=0.0, Zz=0.0):
         self.A = float(A)
         self.Iy = float(Iy)   # 局所 y 軸まわり（局所 z 方向のたわみ）
         self.Iz = float(Iz)   # 局所 z 軸まわり（局所 y 方向のたわみ）
         self.J = float(J)
         self.Asy = float(Asy)
         self.Asz = float(Asz)
+        self.Zy = float(Zy)   # 断面係数（My 用）= Iy / cz_max
+        self.Zz = float(Zz)   # 断面係数（Mz 用）= Iz / cy_max
 
 
 class Element:
@@ -195,24 +197,27 @@ def truss_stiffness(E, A, L):
     return k
 
 
-def fixed_end_forces(load: "BeamLoad", x, y, z, L):
-    """等分布荷重 → 局所の固定端力 12 成分。いまは全長 UNIFORM のみ。"""
+def uniform_local_components(load: "BeamLoad", x, y, z):
+    """等分布荷重の局所成分 (wx, wy, wz) を返す。"""
     if load.type != "UNIFORM":
         raise NotImplementedError(f"荷重種類 {load.type} は未対応です")
     d = load.direction.lower()
     if d.startswith("global"):
         g = {"global_x": [1, 0, 0], "global_y": [0, 1, 0], "global_z": [0, 0, 1]}[d]
         g = np.array(g, float) * load.w
-        wl = np.array([g @ x, g @ y, g @ z])   # 局所成分へ
-    elif d == "local_x":
-        wl = np.array([load.w, 0, 0.0])
-    elif d == "local_y":
-        wl = np.array([0, load.w, 0.0])
-    elif d == "local_z":
-        wl = np.array([0, 0, load.w])
-    else:
-        raise ValueError(f"方向 {load.direction} が不明です")
-    wx, wy, wz = wl
+        return np.array([g @ x, g @ y, g @ z])
+    if d == "local_x":
+        return np.array([load.w, 0, 0.0])
+    if d == "local_y":
+        return np.array([0, load.w, 0.0])
+    if d == "local_z":
+        return np.array([0, 0, load.w])
+    raise ValueError(f"方向 {load.direction} が不明です")
+
+
+def fixed_end_forces(load: "BeamLoad", x, y, z, L):
+    """等分布荷重 → 局所の固定端力 12 成分。いまは全長 UNIFORM のみ。"""
+    wx, wy, wz = uniform_local_components(load, x, y, z)
     f = np.zeros(12)
     # 軸（局所 x）
     f[0] = f[6] = wx * L / 2

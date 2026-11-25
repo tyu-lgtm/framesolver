@@ -2,7 +2,7 @@
 "use strict";
 let scene, camera, renderer, controls, raycaster, mouse;
 let model = null, stat = null, modal = null, curMode = 0;
-let groupUndeformed, groupDeformed, groupReactions, groupLabels;
+let groupUndeformed, groupDeformed, groupReactions, groupLabels, groupDiagram;
 let animPhase = 0;
 const $ = id => document.getElementById(id);
 
@@ -22,7 +22,8 @@ function init() {
   raycaster = new THREE.Raycaster(); raycaster.params.Line.threshold = 60; mouse = new THREE.Vector2();
   groupUndeformed = new THREE.Group(); groupDeformed = new THREE.Group();
   groupReactions = new THREE.Group(); groupLabels = new THREE.Group();
-  scene.add(groupUndeformed, groupDeformed, groupReactions, groupLabels);
+  groupDiagram = new THREE.Group();
+  scene.add(groupUndeformed, groupDeformed, groupReactions, groupLabels, groupDiagram);
   window.addEventListener("resize", onResize);
   renderer.domElement.addEventListener("click", onClick);
   animate();
@@ -147,6 +148,46 @@ function drawDeformed(phaseScale) {
     groupDeformed.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xff5c7a })));
   }
   if (stat && $("chkReactions").checked) drawReactions(span);
+  drawDiagram();
+}
+
+// 応力図（N/Q/M/σ/τ）を部材に沿って描く
+function drawDiagram() {
+  clear(groupDiagram);
+  const comp = $("diagComp").value;
+  if (!comp || !stat || !stat.diagrams) return;
+  const b = bounds(); const span = b.getSize(new THREE.Vector3()).length();
+  const uscale = parseFloat($("diagScale").value) / 100;
+  // 全要素の最大値で正規化
+  let maxv = 1e-12;
+  for (const eid in stat.diagrams) for (const v of stat.diagrams[eid][comp]) maxv = Math.max(maxv, Math.abs(v));
+  const off = span * 0.12 / maxv * uscale;
+  // Mz/Qy は局所 y 方向、My/Qz は局所 z 方向にオフセット。N/σ/τ は y 方向。
+  const useZ = (comp === "My" || comp === "Qz");
+  for (const e of model.elements) {
+    const dg = stat.diagrams[e.id]; if (!dg) continue;
+    const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]);
+    const ax = useZ ? dg.axisZ : dg.axisY;
+    const axis = new THREE.Vector3(ax[0], ax[1], ax[2]);
+    const dir = p2.clone().sub(p1);
+    const xs = dg.x, vals = dg[comp], L = dg.L;
+    const pts = [p1.clone()];
+    for (let i = 0; i < xs.length; i++) {
+      const base = p1.clone().addScaledVector(dir, xs[i] / L);
+      pts.push(base.clone().addScaledVector(axis, vals[i] * off));
+    }
+    pts.push(p2.clone());
+    const col = (comp === "sigma" || comp === "tau") ? 0xffc14d : 0x4dd2ff;
+    const g = new THREE.BufferGeometry().setFromPoints(pts);
+    groupDiagram.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: col })));
+    // ハッチ（基線から図形への細線）
+    for (let i = 0; i < xs.length; i++) {
+      const base = p1.clone().addScaledVector(dir, xs[i] / L);
+      const tip = base.clone().addScaledVector(axis, vals[i] * off);
+      const gg = new THREE.BufferGeometry().setFromPoints([base, tip]);
+      groupDiagram.add(new THREE.Line(gg, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.4 })));
+    }
+  }
 }
 
 function drawReactions(span) {
@@ -176,8 +217,14 @@ function onClick(ev) {
     $("pick").innerHTML = s;
   } else if (ud.elem) {
     const e = ud.elem; let s = `要素 ${e.id} (${e.type})  節点 ${e.n1}→${e.n2}`;
-    if (stat && stat.member_forces[e.id]) { const f = stat.member_forces[e.id][0];
-      s += `<br>i端 N=${f[0].toFixed(1)} Qy=${f[1].toFixed(1)} Qz=${f[2].toFixed(1)}<br>Mx=${f[3].toFixed(0)} My=${f[4].toFixed(0)} Mz=${f[5].toFixed(0)}`; }
+    if (stat && stat.diagrams && stat.diagrams[e.id]) {
+      const d = stat.diagrams[e.id]; const mx = a => Math.max(...a.map(Math.abs));
+      s += `<br>N最大 ${mx(d.N).toFixed(1)}  Qy最大 ${mx(d.Qy).toFixed(1)}`;
+      s += `<br>Mz最大 ${mx(d.Mz).toFixed(0)}  My最大 ${mx(d.My).toFixed(0)}`;
+      if (d.has_stress) s += `<br>σ最大 ${mx(d.sigma).toFixed(1)} N/mm²  τ最大 ${mx(d.tau).toFixed(2)}`;
+      else s += `<br>（応力度は断面係数未設定）`;
+    } else if (stat && stat.member_forces[e.id]) { const f = stat.member_forces[e.id][0];
+      s += `<br>i端 N=${f[0].toFixed(1)} Qy=${f[1].toFixed(1)} Mz=${f[5].toFixed(0)}`; }
     $("pick").innerHTML = s;
   }
 }
@@ -205,6 +252,8 @@ function bindUI() {
   };
   $("modeSelect").onchange = () => { curMode = parseInt($("modeSelect").value); highlightMode(); drawDeformed(); };
   $("scale").oninput = () => { $("scaleVal").textContent = $("scale").value; drawDeformed(); };
+  $("diagScale").oninput = () => { $("diagScaleVal").textContent = $("diagScale").value; drawDiagram(); };
+  $("diagComp").onchange = () => drawDiagram();
   ["chkDeformed", "chkReactions"].forEach(id => $(id).onchange = () => drawDeformed());
   ["chkForce", "chkNodeIds"].forEach(id => $(id).onchange = () => drawModel());
 }

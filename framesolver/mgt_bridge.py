@@ -36,7 +36,7 @@ def auto_sections_from_names(doc: MgtDocument):
             continue
         name = row[2].strip() if len(row) > 2 else ""
         try:
-            out[sid] = sp.auto(name).as_tuple()
+            out[sid] = sp.auto(name).full_tuple()   # (A, Iy, Iz, J, Zy, Zz)
         except ValueError as e:
             failed[sid] = f"{name}: {e}"
     return out, failed
@@ -168,8 +168,9 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
     for mid, (E, nu) in mats.items():
         m.add_material(mid, E, nu=nu)
     for sid, props in secs.items():
-        A, Iy, Iz, J = props
-        m.add_section(sid, A=A, Iy=Iy, Iz=Iz, J=J)
+        A, Iy, Iz, J = props[:4]
+        Zy, Zz = (props[4], props[5]) if len(props) >= 6 else (0.0, 0.0)
+        m.add_section(sid, A=A, Iy=Iy, Iz=Iz, J=J, Zy=Zy, Zz=Zz)
 
     for nid, nd in mf.get("NODE")["NODE"].items():
         m.add_node(int(nid), nd["X"], nd["Y"], nd["Z"])

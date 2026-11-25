@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .core import Model
 from .solver import solve
 from .modal import modal
+from .diagrams import member_diagrams
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
 WEB = os.path.abspath(WEB)
@@ -36,7 +37,9 @@ def demo_model():
                     m.set_support(k, "111111")
                 k += 1
     m.add_material(1, 205000, 0.3, density=7.85e-9)
-    m.add_section(1, 2.0e4, 2.0e8, 2.0e8, 4.0e8)   # 太めの断面
+    from .section_props import box
+    bp = box(400, 400, 16)                          # 角形鋼管 400x400x16
+    m.add_section(1, bp.A, bp.Iy, bp.Iz, bp.J, Zy=bp.Zy, Zz=bp.Zz)
     e = 1
 
     def nid(i, j, st):
@@ -74,12 +77,14 @@ def model_geometry(m: Model):
 
 def static_result(m: Model, lc):
     r = solve(m, [lc])[lc]
+    diag = member_diagrams(m, lc, n=11, result=r)
     return {
         "lc": lc,
         "disp": {str(n): list(map(float, r.disp[n])) for n in m.nodes},
         "reactions": {str(n): list(map(float, v)) for n, v in r.reactions.items()},
         "member_forces": {str(eid): [list(map(float, fi)), list(map(float, fj))]
                           for eid, (fi, fj) in r.member_forces.items()},
+        "diagrams": {str(eid): d for eid, d in diag.items()},
     }
 
 
