@@ -3,116 +3,172 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>framesolver — 構造解析</title>
+<title>framesolver</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div id="sidebar">
-  <h1>framesolver</h1>
-  <div class="muted" id="modelName">モデル: —</div>
+<div id="app">
+  <!-- タイトルバー -->
+  <div id="titlebar"><span class="logo">FS</span><span id="title">framesolver - [無題]</span></div>
 
-  <section>
-    <h2>モデル</h2>
-    <div class="row">
-      <select id="demoSelect">
-        <option value="simplebeam">単純梁 中央集中（節点荷重）</option>
-        <option value="simplebeam_member">単純梁 部材途中の集中</option>
-        <option value="simple_udl">単純梁 等分布</option>
-        <option value="cantilever">片持ち梁 先端集中</option>
-        <option value="fixed_udl">両端固定梁 等分布</option>
-        <option value="frame">2層ラーメン</option>
-      </select>
-      <button id="btnDemo" style="width:auto">読込</button>
-    </div>
-    <div class="row"><label>Gen NX</label><select id="fileSelect"><option value="">（MGT を選ぶ）</option></select></div>
-    <div class="row">
-      <input id="mgtPath" type="text" placeholder="model.mgt のフルパス">
-      <button id="btnOpen" style="width:auto">開く</button>
-    </div>
-    <div class="muted" id="modelInfo"></div>
-  </section>
+  <!-- メニュータブ（Gen NX と同じ並び） -->
+  <div id="menubar">
+    <button class="mtab" data-r="project">プロジェクト</button>
+    <button class="mtab" data-r="view">表示</button>
+    <button class="mtab" data-r="load">荷重</button>
+    <button class="mtab" data-r="anal">解析</button>
+    <button class="mtab sel" data-r="result">結果</button>
+    <button class="mtab" data-r="gennx">Gen NX連携</button>
+  </div>
 
-  <section>
-    <h2>静的解析</h2>
-    <div class="row">
-      <label>荷重ケース</label>
-      <select id="lcSelect"></select>
+  <!-- リボン -->
+  <div id="ribbon">
+    <div class="rpanel" data-r="project">
+      <div class="rgroup"><div class="ritems">
+        <select id="demoSelect">
+          <option value="simplebeam">単純梁 中央集中（節点荷重）</option>
+          <option value="simplebeam_member">単純梁 部材途中の集中</option>
+          <option value="simple_udl">単純梁 等分布</option>
+          <option value="cantilever">片持ち梁 先端集中</option>
+          <option value="fixed_udl">両端固定梁 等分布</option>
+          <option value="frame">2層ラーメン</option>
+        </select>
+        <button id="btnDemo" class="rbtn">読込</button>
+      </div><div class="rlabel">例題</div></div>
+      <div class="rgroup"><div class="ritems">
+        <select id="fileSelect"><option value="">（MGT を選ぶ）</option></select>
+        <input id="mgtPath" type="text" placeholder="model.mgt のフルパス">
+        <button id="btnOpen" class="rbtn">開く</button>
+      </div><div class="rlabel">MGT ファイル</div></div>
     </div>
-    <button id="btnSolve">解析する</button>
-    <button id="btnTable" style="background:#3a4252">数値表 ▦</button>
-    <label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形図</label>
-    <label class="chk"><input type="checkbox" id="chkReactions" checked> 反力</label>
-    <div class="row"><label>変形倍率</label>
-      <input id="scale" type="range" min="0" max="500" value="50"><span id="scaleVal">50</span>
-    </div>
-    <div class="row"><label>応力図</label>
-      <select id="diagComp">
-        <option value="">なし</option>
-        <option value="My" selected>曲げ My（強軸・鉛直荷重）</option>
-        <option value="Mz">曲げ Mz（弱軸・水平荷重）</option>
-        <option value="Qz">せん断 Qz</option>
-        <option value="Qy">せん断 Qy</option>
-        <option value="N">軸力 N</option>
-        <option value="T">ねじり T</option>
-        <option value="sigma">応力度 σ</option>
-        <option value="tau">応力度 τ</option>
-      </select>
-    </div>
-    <h2>画面に数値を出す</h2>
-    <div class="row"><label>変位</label>
-      <select id="dispComp">
-        <option value="">出さない</option>
-        <option value="DZ" selected>DZ（鉛直）</option>
-        <option value="DX">DX</option>
-        <option value="DY">DY</option>
-        <option value="D">合成</option>
-      </select>
-    </div>
-    <label class="chk"><input type="checkbox" id="chkDiagVal" checked> 応力図の値（部材端・最大）</label>
-    <label class="chk"><input type="checkbox" id="chkReactVal" checked> 反力の値</label>
-    <div class="row"><label>大きいモデルは</label>
-      <select id="labelMax">
-        <option value="10">大きい順に 10 個</option>
-        <option value="20" selected>大きい順に 20 個</option>
-        <option value="50">大きい順に 50 個</option>
-        <option value="all">全部</option>
-      </select>
-    </div>
-    <div class="muted">単位: 変位 mm、力 kN、モーメント kN·m。M は引張側に描画。</div>
-    <div class="row"><label>図の倍率</label>
-      <input id="diagScale" type="range" min="1" max="200" value="40"><span id="diagScaleVal">40</span>
-    </div>
-    <div class="muted" id="solveInfo"></div>
-  </section>
 
-  <section>
-    <h2>固有値解析</h2>
-    <div class="row"><label>モード数</label><input id="numModes" type="number" value="6" min="1" max="30"></div>
-    <button id="btnModal">固有値を求める</button>
-    <select id="modeSelect"></select>
-    <label class="chk"><input type="checkbox" id="chkAnimate" checked> アニメ</label>
-    <table id="modeTable"></table>
-  </section>
-
-  <section>
-    <h2>表示</h2>
-    <label class="chk"><input type="checkbox" id="chkForce"> 軸力で色分け</label>
-    <label class="chk"><input type="checkbox" id="chkNodeIds"> 節点番号</label>
-    <div class="muted">ドラッグ=回転 / ホイール=拡大 / 右ドラッグ=移動</div>
-  </section>
-
-  <div id="pick" class="muted"></div>
-</div>
-<div id="view">
-  <div id="labels"></div>
-  <div id="results" class="hidden">
-    <div id="resTabs">
-      <button class="tab sel" data-t="disp">変位</button>
-      <button class="tab" data-t="react">反力</button>
-      <button class="tab" data-t="force">部材力・応力度</button>
-      <button id="resClose">×</button>
+    <div class="rpanel" data-r="view">
+      <div class="rgroup"><div class="ritems">
+        <button class="rbtn" data-v="iso">等角</button>
+        <button class="rbtn" data-v="front">正面 (X-Z)</button>
+        <button class="rbtn" data-v="side">側面 (Y-Z)</button>
+        <button class="rbtn" data-v="top">上面 (X-Y)</button>
+        <button class="rbtn" data-v="fit">全体表示</button>
+      </div><div class="rlabel">視点</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkNodeIds"> 節点番号</label>
+        <label class="chk"><input type="checkbox" id="chkElemIds"> 要素番号</label>
+        <label class="chk"><input type="checkbox" id="chkForce"> 軸力で色分け</label>
+      </div><div class="rlabel">表示</div></div>
     </div>
-    <div id="resBody"></div>
+
+    <div class="rpanel" data-r="load">
+      <div class="rgroup"><div class="ritems">
+        <span class="rtxt">荷重ケース</span><select id="lcSelect"></select>
+      </div><div class="rlabel">静的荷重</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkLoads" checked> 荷重を表示</label>
+        <label class="chk"><input type="checkbox" id="chkLoadVal" checked> 荷重値を表示</label>
+      </div><div class="rlabel">荷重表示</div></div>
+      <div class="rgroup"><div class="ritems">
+        <button id="btnLoadTable" class="rbtn">荷重サマリーテーブル</button>
+      </div><div class="rlabel">テーブル</div></div>
+    </div>
+
+    <div class="rpanel" data-r="anal">
+      <div class="rgroup"><div class="ritems">
+        <button id="btnSolve" class="rbtn big">解析実行</button>
+      </div><div class="rlabel">線形静的</div></div>
+      <div class="rgroup"><div class="ritems">
+        <span class="rtxt">モード数</span><input id="numModes" type="number" value="6" min="1" max="30" style="width:56px">
+        <button id="btnModal" class="rbtn">固有値解析</button>
+        <select id="modeSelect"></select>
+        <label class="chk"><input type="checkbox" id="chkAnimate" checked> アニメ</label>
+      </div><div class="rlabel">固有値</div></div>
+    </div>
+
+    <div class="rpanel show" data-r="result">
+      <div class="rgroup"><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形図</label>
+        <div class="rrow"><span class="rtxt">倍率</span><input id="scale" type="range" min="0" max="500" value="50"><span id="scaleVal">50</span></div>
+        <div class="rrow"><span class="rtxt">コンター</span><select id="dispComp">
+          <option value="DZ" selected>DZ</option><option value="DX">DX</option><option value="DY">DY</option><option value="D">DXYZ</option><option value="">なし</option></select></div>
+      </div><div class="rlabel">変形</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <div class="rrow"><span class="rtxt">梁要素の断面力</span><select id="diagComp">
+          <option value="">なし</option>
+          <option value="My" selected>My（曲げ・強軸）</option>
+          <option value="Mz">Mz（曲げ・弱軸）</option>
+          <option value="Qz">Fz（せん断）</option>
+          <option value="Qy">Fy（せん断）</option>
+          <option value="N">Fx（軸力）</option>
+          <option value="T">Mx（ねじり）</option>
+          <option value="sigma">σ（応力度）</option>
+          <option value="tau">τ（応力度）</option>
+        </select></div>
+        <div class="rrow"><span class="rtxt">倍率</span><input id="diagScale" type="range" min="1" max="200" value="40"><span id="diagScaleVal">40</span></div>
+      </div><div class="rlabel">梁要素の断面力図</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkDispVal" checked> 変位の値</label>
+        <label class="chk"><input type="checkbox" id="chkDiagVal" checked> 断面力の値</label>
+        <label class="chk"><input type="checkbox" id="chkReactions" checked> 反力（値）</label>
+        <div class="rrow"><span class="rtxt">大きいモデル</span><select id="labelMax">
+          <option value="10">上位 10</option><option value="20" selected>上位 20</option><option value="50">上位 50</option><option value="all">全部</option></select></div>
+      </div><div class="rlabel">数値表示</div></div>
+      <div class="rgroup"><div class="ritems">
+        <button id="btnTable" class="rbtn">結果テーブル</button>
+      </div><div class="rlabel">テーブル</div></div>
+    </div>
+
+    <div class="rpanel" data-r="gennx">
+      <div class="rgroup"><div class="ritems">
+        <button id="btnGxRead" class="rbtn">Gen NX から読込</button>
+        <button id="btnGxPush" class="rbtn">Gen NX へ送る</button>
+      </div><div class="rlabel">モデル</div></div>
+      <div class="rgroup"><div class="ritems">
+        <button id="btnGxCompare" class="rbtn">Gen NX の結果と比較</button>
+      </div><div class="rlabel">結果の突き合わせ（Gen NX で解析済みのこと）</div></div>
+    </div>
+  </div>
+
+  <!-- 本体 -->
+  <div id="main">
+    <div id="left" class="pane">
+      <div class="phead">ツリーメニュー</div>
+      <div id="tree"></div>
+    </div>
+
+    <div id="center">
+      <div id="viewtabs"><span class="vtab sel">モデルビュー</span></div>
+      <div id="view">
+        <div id="labels"></div>
+        <div id="legend" class="hidden"></div>
+        <div id="lcBadge"></div>
+      </div>
+      <div id="bottom">
+        <div id="btabs">
+          <button class="btab sel" data-t="msg">メッセージウィンドウ</button>
+          <button class="btab" data-t="disp">変位</button>
+          <button class="btab" data-t="react">反力</button>
+          <button class="btab" data-t="force">梁要素の断面力</button>
+          <button class="btab" data-t="loads">荷重</button>
+          <button class="btab" data-t="cmp">Gen NX 比較</button>
+          <button class="btab" data-t="modes">固有値</button>
+          <button id="bToggle" title="広げる／縮める">▲</button>
+        </div>
+        <div id="bbody"><div id="msg"></div><div id="resBody" class="hidden"></div></div>
+      </div>
+    </div>
+
+    <div id="right" class="pane">
+      <div class="phead">プロパティ</div>
+      <div id="pick" class="pbody muted">部材や節点をクリックすると、ここに内容が出ます。</div>
+      <div class="phead">モデル情報</div>
+      <div id="modelInfo" class="pbody muted"></div>
+    </div>
+  </div>
+
+  <!-- ステータスバー -->
+  <div id="statusbar">
+    <span id="status">準備完了</span>
+    <span class="grow"></span>
+    <span>力</span><select id="unitF"><option value="kN" selected>kN</option><option value="N">N</option></select>
+    <span>長さ</span><select id="unitL"><option value="mm" selected>mm</option><option value="m">m</option></select>
   </div>
 </div>
 

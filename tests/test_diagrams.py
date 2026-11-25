@@ -43,7 +43,7 @@ m.add_nodal_load("P", 2, fz=-P)
 d = member_diagrams(m, "P", n=11)[1]
 close(d["My"][0], -P * L, msg="片持ち 固定端 My=-PL（上端引張）")
 close(d["My"][-1], 0.0, msg="片持ち 先端 My=0")
-close(d["Qz"][5], P, msg="片持ち Qz=+P（=dMy/dx）")
+close(d["Qz"][5], -P, msg="片持ち Qz=-P（Gen NX 符号）")
 close(d["sigma"][0], P * L / rp.Zy, msg="片持ち 固定端 σ=PL/Zy（強軸）")
 close(d["defo"][-1][2], -P * L ** 3 / (3 * E * rp.Iy), msg="片持ち 先端たわみ（曲線の端）")
 xm = L / 2
@@ -69,8 +69,8 @@ m.add_beam_load("w", 1, -w, "global_z"); m.add_beam_load("w", 2, -w, "global_z")
 d1 = member_diagrams(m, "w", n=11)
 close(d1[1]["My"][-1], w * span ** 2 / 8, msg="単純梁 中央 My=+wL²/8")
 close(d1[1]["My"][0], 0.0, msg="単純梁 支点 My=0")
-close(d1[1]["Qz"][0], w * span / 2, msg="単純梁 左支点 Qz=+wL/2")
-close(d1[2]["Qz"][-1], -w * span / 2, msg="単純梁 右支点 Qz=-wL/2")
+close(d1[1]["Qz"][0], -w * span / 2, msg="単純梁 左支点 Qz=-wL/2（Gen NX）")
+close(d1[2]["Qz"][-1], w * span / 2, msg="単純梁 右支点 Qz=+wL/2（Gen NX）")
 close(d1[1]["Qz"][-1], 0.0, rel=1e-6, msg="単純梁 中央 Qz=0")
 close(d1[1]["sigma"][-1], (w * span ** 2 / 8) / rp.Zy, msg="単純梁 中央 σ=(wL²/8)/Zy")
 x4 = span / 4      # 要素1の中点 = L/4 点のたわみ w x(L³-2Lx²+x³)/24EI
@@ -86,8 +86,8 @@ m.add_nodal_load("P", 2, fz=-P)
 d3 = member_diagrams(m, "P", n=11)
 close(d3[1]["My"][-1], P * span / 4, msg="単純梁 集中 中央 My=+PL/4")
 close(d3[2]["My"][0], P * span / 4, msg="単純梁 集中 中央 My（要素2側も同じ）")
-close(d3[1]["Qz"][0], P / 2, msg="単純梁 集中 左 Qz=+P/2")
-close(d3[2]["Qz"][0], -P / 2, msg="単純梁 集中 右 Qz=-P/2")
+close(d3[1]["Qz"][0], -P / 2, msg="単純梁 集中 左 Qz=-P/2（Gen NX）")
+close(d3[2]["Qz"][0], P / 2, msg="単純梁 集中 右 Qz=+P/2（Gen NX）")
 close(d3[1]["defo"][5][2], -P * x4 * (3 * span ** 2 - 4 * x4 ** 2) / (48 * E * rp.Iy),
       msg="単純梁 集中 L/4 点たわみ Px(3L²-4x²)/48EI")
 
@@ -127,8 +127,8 @@ close(r.reaction(2)[2], P * a / Lb, msg="部材途中集中 反力 Pa/L")
 d = member_diagrams(m, "P", n=7)[1]
 k = [i for i, xv in enumerate(d["x"]) if abs(xv - a) < 1e-6]
 close(d["My"][k[0]], P * a * b / Lb, msg="部材途中集中 荷重点 My=Pab/L")
-close(d["Qz"][k[0]], P * b / Lb, msg="部材途中集中 荷重点直前 Qz=+Pb/L")
-close(d["Qz"][k[1]], -P * a / Lb, msg="部材途中集中 荷重点直後 Qz=-Pa/L")
+close(d["Qz"][k[0]], -P * b / Lb, msg="部材途中集中 荷重点直前 Qz=-Pb/L（Gen NX）")
+close(d["Qz"][k[1]], P * a / Lb, msg="部材途中集中 荷重点直後 Qz=+Pa/L（Gen NX）")
 close(d["defo"][k[0]][2], -P * a * a * b * b / (3 * E * rp.Iy * Lb), msg="部材途中集中 荷重点たわみ Pa²b²/3EIL")
 
 # 7. 端部ピン（端部解放）: 両端固定支点でも、支点側の部材端をピンにすれば単純梁と同じ

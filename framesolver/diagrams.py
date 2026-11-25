@@ -6,7 +6,7 @@
   N   軸力。引張 +
   My  局所 y 軸まわりの曲げ。+ で局所 -z 側が引張（水平梁の鉛直荷重では下端引張=正）
   Mz  局所 z 軸まわりの曲げ。+ で局所 -y 側が引張
-  Qz  = dMy/dx 、 Qy = dMz/dx （単純梁の左支点で Qz=+wL/2）
+  Qz・Qy せん断。MIDAS Gen NX と同符号（Qz = -dMy/dx。単純梁の左支点で Qz=-wL/2）
   T   ねじり
   σ   縁応力度の最大 = |N|/A + |My|/Zy + |Mz|/Zz
   τ   平均せん断応力度 = √(Qy²+Qz²)/As（As 無しは A で近似）
@@ -88,8 +88,9 @@ def member_diagrams(model, lc, n=11, result=None):
                 for xi, dP in seg_gauss(s1, t2, qa, qb):
                     F[k] += dP; Mload[k] += dP * (xv - xi)
         N = -(fi[0] + F[:, 0])
-        Qy = fi[1] + F[:, 1]
-        Qz = fi[2] + F[:, 2]
+        # せん断は Gen NX と同符号にする（内力 dM/dx の逆符号）
+        Qy = -(fi[1] + F[:, 1])
+        Qz = -(fi[2] + F[:, 2])
         T = np.full_like(xs, -fi[3])
         Mz = -fi[5] + fi[1] * xs + Mload[:, 1]
         My = fi[4] + fi[2] * xs + Mload[:, 2]

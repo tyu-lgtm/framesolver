@@ -73,6 +73,7 @@ def _beam_base(name, Lb, nodes_x, sup):
     hp = h_section(400, 200, 8, 13)            # H-400x200x8x13（強軸 Iy）
     m.add_section(1, hp.A, hp.Iy, hp.Iz, hp.J, Zy=hp.Zy, Zz=hp.Zz)
     m.section_names = {1: "H-400x200x8x13"}
+    m.section_shapes = {1: ("H", [400, 200, 8, 13, 200, 13, 0, 0])}   # Gen NX へ送るときの寸法
     for k in range(1, len(nodes_x)):
         m.add_element(k, k, k + 1, 1, 1, "BEAM")
     for nid, flags in sup.items():
@@ -131,6 +132,38 @@ SAMPLE_MGT = [os.path.join(os.path.expanduser("~"), "OpenBot", "Shared", "midasf
                            "210118_yamasen-model01.mgt")]
 
 
+def load_data(m: Model):
+    """荷重ケースごとの荷重（表示用）と合計（全体 X, Y, Z、N）。"""
+    import numpy as np
+    from .core import local_axes, load_pieces
+    from .solver import element_loads
+    lcs = list(dict.fromkeys(list(m.load_cases()) + list(getattr(m, "defined_cases", []))))
+    out = {}
+    for lc in lcs:
+        nodal = [[n] + list(map(float, v)) for (c, n), v in m.nodal_loads.items() if c == lc]
+        beam = [{"elem": b.elem_id, "type": b.type, "dir": b.direction, "w": b.w,
+                 "w2": b.w2 if b.w2 is not None else b.w, "a": b.a, "b": b.b, "proj": b.projection}
+                for b in m.beam_loads if b.lc == lc]
+        tot = np.zeros(3)
+        for n in nodal:
+            tot += n[1:4]
+        sw_tot = np.zeros(3)
+        for eid, loads in element_loads(m, lc).items():
+            e = m.elements[eid]
+            x, y, z, L = local_axes(m.nodes[e.n1], m.nodes[e.n2], e.angle)
+            R = np.vstack([x, y, z])
+            for bl in loads:
+                pts, segs = load_pieces(bl, x, y, z, L)
+                f = sum((R.T @ P for _, P in pts), np.zeros(3)) +                     sum((R.T @ ((q1 + q2) / 2 * (s2 - s1)) for s1, s2, q1, q2 in segs), np.zeros(3))
+                tot += f
+                if bl not in m.beam_loads:
+                    sw_tot += f
+        out[lc] = {"nodal": nodal, "beam": beam, "selfweight": m.selfweight.get(lc),
+                   "total": list(map(float, tot)), "selfweight_total": list(map(float, sw_tot))}
+    combos = {c: m.combo_terms(c) for c in m.combos}
+    return {"cases": out, "combos": combos}
+
+
 def model_geometry(m: Model):
     lcs = list(m.load_cases())
     for c in getattr(m, "defined_cases", []):
@@ -148,12 +181,15 @@ def model_geometry(m: Model):
         "supports": {str(n): flags for n, flags in m.supports.items()},
         "load_cases": lcs,
         "combos": list(m.combos),
+        "loads": load_data(m),
+        "sections": {str(k): {"name": names.get(k, str(k)), "A": v.A, "Iy": v.Iy, "Iz": v.Iz,
+                              "Zy": v.Zy, "Zz": v.Zz} for k, v in m.sections.items()},
     }
 
 
 def static_result(m: Model, lc):
     r = solve(m, [lc])[lc]
-    diag = member_diagrams(m, lc, n=11, result=r)
+    diag = member_diagrams(m, lc, n=13, result=r)   # 12 等分: Gen NX の 1/4・2/4・3/4 点を含む
     return {
         "lc": lc,
         "disp": {str(n): list(map(float, r.disp[n])) for n in m.nodes},
@@ -230,6 +266,24 @@ def make_handler():
                     rep = {k: (list(v) if isinstance(v, (set,)) else v) for k, v in rep.items()}
                     STATE["model"] = m; STATE["report"] = rep
                     return self._send(200, model_geometry(m) | {"report": rep})
+                if p == "/api/gennx/read":
+                    from .gennx import GenNX
+                    m, rep = GenNX().read_model()
+                    STATE["model"] = m; STATE["report"] = rep
+                    return self._send(200, model_geometry(m) | {"report": rep})
+                if p == "/api/gennx/push":
+                    from .gennx import GenNX
+                    r = GenNX().push_model(STATE["model"])
+                    return self._send(200, {"message": f"Gen NX へ送信: 節点 {r['nodes']}・要素 {r['elements']}"})
+                if p == "/api/gennx/results":
+                    from .gennx import GenNX
+                    g = GenNX()
+                    if body.get("analyze"):
+                        g.analyze(body.get("save_path") or None)
+                    r = g.results(body["lc"])
+                    conv = lambda d: {str(k): v for k, v in d.items()}  # noqa: E731
+                    return self._send(200, {"disp": conv(r["disp"]), "reactions": conv(r["reactions"]),
+                                            "beam": conv(r["beam"]), "heads": r["heads"]})
                 if p == "/api/solve":
                     return self._send(200, static_result(STATE["model"], body["lc"]))
                 if p == "/api/modal":

@@ -1,366 +1,454 @@
-/* framesolver 3D ビューア（three.js, Z-up）
- * 局所座標・符号は MIDAS Gen NX と同じ（水平梁: 局所 z=上、y=水平）。
- * 応力図: 曲げモーメントは引張側に描く。せん断は Q=dM/dx で正を局所 +z(+y) 側。
- * 表示単位: 長さ mm、力 kN、モーメント kN·m、応力度 N/mm²。
+/* framesolver ビューア（three.js, Z-up）。画面構成・表の書式は MIDAS Gen NX に合わせる。
+ * 局所座標・符号は Gen NX と同じ（水平梁: 局所 z=上、y=水平）。曲げモーメントは引張側に描く。
+ * 内部の単位は N, mm。表示単位はステータスバーで切り替え（力 kN/N、長さ mm/m）。
  */
 "use strict";
 let scene, camera, renderer, controls, raycaster, mouse;
-let model = null, stat = null, modal = null, curMode = 0;
-let groupUndeformed, groupDeformed, groupReactions, groupLabels, groupDiagram;
+let model = null, stat = null, modal = null, curMode = 0, gx = null;
+let G = {};                 // 描画グループ
 let animPhase = 0;
-let overlay = [];   // 画面上の数値ラベル {p: Vector3, el: div}
+let overlay = [];
 const $ = id => document.getElementById(id);
 
+// ---------------- 単位 ----------------
+const U = () => ({ F: $("unitF").value, L: $("unitL").value });
+const cF = v => U().F === "kN" ? v / 1e3 : v;
+const cL = v => U().L === "m" ? v / 1e3 : v;
+const cM = v => cL(cF(v));
+const cW = v => U().L === "m" ? cF(v) * 1e3 : cF(v);      // N/mm → F/L
+const uF = () => U().F, uL = () => U().L, uM = () => `${U().F}·${U().L}`, uW = () => `${U().F}/${U().L}`;
+function fmt(v, d) { if (!isFinite(v)) return "—"; if (Math.abs(v) < 0.5 * Math.pow(10, -d)) v = 0; return v.toFixed(d); }
+// 荷重値など: 1 未満でも有効数字 4 桁を残す（3.6 N/mm を kN/mm で 0.00 にしない）
+function fmtS(v, d = 2) { if (!isFinite(v)) return "—"; const a = Math.abs(v);
+  if (a === 0) return (0).toFixed(d); if (a >= 1) return v.toFixed(d); return String(Number(v.toPrecision(4))); }
+const dF = () => U().F === "kN" ? 3 : 1, dL = () => U().L === "m" ? 6 : 4, dM = () => (U().F === "kN" ? 3 : 0) + (U().L === "m" ? 0 : 0);
+
+// 断面力の成分（Gen NX の呼び名）
 const COMP = {
-  My: { name: "曲げ My", unit: "kN·m", k: 1e-6, axis: "Z", sgn: -1 },  // 引張側（局所 -z 側）
-  Mz: { name: "曲げ Mz", unit: "kN·m", k: 1e-6, axis: "Y", sgn: -1 },  // 引張側（局所 -y 側）
-  Qz: { name: "せん断 Qz", unit: "kN", k: 1e-3, axis: "Z", sgn: 1 },
-  Qy: { name: "せん断 Qy", unit: "kN", k: 1e-3, axis: "Y", sgn: 1 },
-  N: { name: "軸力 N", unit: "kN", k: 1e-3, axis: "Z", sgn: 1 },
-  T: { name: "ねじり T", unit: "kN·m", k: 1e-6, axis: "Z", sgn: 1 },
-  sigma: { name: "応力度 σ", unit: "N/mm²", k: 1, axis: "Z", sgn: 1 },
-  tau: { name: "応力度 τ", unit: "N/mm²", k: 1, axis: "Z", sgn: 1 },
+  My: { name: "モーメント-y", unit: () => uM(), cv: v => cM(v), axis: "Z", sgn: -1 },
+  Mz: { name: "モーメント-z", unit: () => uM(), cv: v => cM(v), axis: "Y", sgn: -1 },
+  Qz: { name: "せん断力-z", unit: () => uF(), cv: v => cF(v), axis: "Z", sgn: 1 },
+  Qy: { name: "せん断力-y", unit: () => uF(), cv: v => cF(v), axis: "Y", sgn: 1 },
+  N: { name: "軸力", unit: () => uF(), cv: v => cF(v), axis: "Z", sgn: 1 },
+  T: { name: "ねじり", unit: () => uM(), cv: v => cM(v), axis: "Z", sgn: 1 },
+  sigma: { name: "応力度 σ", unit: () => "N/mm²", cv: v => v, axis: "Z", sgn: 1 },
+  tau: { name: "応力度 τ", unit: () => "N/mm²", cv: v => v, axis: "Z", sgn: 1 },
 };
 
+// Gen NX 風のコンター（青→水色→緑→黄→赤）
+function rainbow(t) {
+  t = Math.max(0, Math.min(1, t));
+  const stops = [[0, [0, 0, 1]], [0.25, [0, 0.75, 1]], [0.5, [0, 0.85, 0]], [0.75, [1, 0.85, 0]], [1, [1, 0, 0]]];
+  for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) {
+    const [t0, c0] = stops[i - 1], [t1, c1] = stops[i]; const k = (t - t0) / (t1 - t0);
+    return new THREE.Color(c0[0] + (c1[0] - c0[0]) * k, c0[1] + (c1[1] - c0[1]) * k, c0[2] + (c1[2] - c0[2]) * k);
+  }
+  return new THREE.Color(1, 0, 0);
+}
+const N_BANDS = 12;
+function band(t) { return Math.min(N_BANDS - 1, Math.floor(Math.max(0, Math.min(1, t)) * N_BANDS)) / (N_BANDS - 1); }
+function legend(title, vmin, vmax, unit, foot) {
+  const el = $("legend");
+  if (title === null) { el.classList.add("hidden"); return; }
+  let h = `<div class="lt">${title} [${unit}]</div>`;
+  for (let i = N_BANDS - 1; i >= 0; i--) {
+    const v = vmin + (vmax - vmin) * i / (N_BANDS - 1);
+    h += `<div class="lr"><span class="sw" style="background:#${rainbow(i / (N_BANDS - 1)).getHexString()}"></span>${fmt(v, Math.abs(vmax - vmin) < 1 ? 4 : 3)}</div>`;
+  }
+  if (foot) h += `<div class="lf">${foot}</div>`;
+  el.innerHTML = h; el.classList.remove("hidden");
+}
+
+// ---------------- 初期化 ----------------
 function init() {
   const view = $("view");
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d1017);
-  camera = new THREE.PerspectiveCamera(40, view.clientWidth / view.clientHeight, 1, 1e7);
+  scene.background = new THREE.Color(0xffffff);
+  camera = new THREE.PerspectiveCamera(35, view.clientWidth / view.clientHeight, 1, 1e8);
   camera.up.set(0, 0, 1);
   renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.setSize(view.clientWidth, view.clientHeight);
   view.insertBefore(renderer.domElement, view.firstChild);
   controls = new THREE.OrbitControls(camera, renderer.domElement);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+  scene.add(new THREE.AmbientLight(0xffffff, 1));
   raycaster = new THREE.Raycaster(); mouse = new THREE.Vector2();
-  groupUndeformed = new THREE.Group(); groupDeformed = new THREE.Group();
-  groupReactions = new THREE.Group(); groupLabels = new THREE.Group();
-  groupDiagram = new THREE.Group();
-  scene.add(groupUndeformed, groupDeformed, groupReactions, groupLabels, groupDiagram);
+  for (const k of ["model", "deformed", "diagram", "reactions", "loads", "axes"]) { G[k] = new THREE.Group(); scene.add(G[k]); }
   window.addEventListener("resize", onResize);
+  new ResizeObserver(onResize).observe(view);
   renderer.domElement.addEventListener("click", onClick);
-  animate();
-  bindUI();
+  bindUI(); animate();
   fetch("/api/files").then(r => r.json()).then(j => {
-    const sel = $("fileSelect");
-    (j.files || []).forEach(f => { const o = document.createElement("option"); o.value = f; o.textContent = f.split(/[\\/]/).pop(); sel.appendChild(o); });
+    (j.files || []).forEach(f => addOpt($("fileSelect"), f, f.split(/[\\/]/).pop()));
     if (j.files && j.files.length) $("mgtPath").value = j.files[0];
   });
   loadModel("/api/demo", { name: "simplebeam" });
 }
-
 function onResize() {
-  const v = $("view");
-  camera.aspect = v.clientWidth / v.clientHeight;
-  camera.updateProjectionMatrix();
+  const v = $("view"); if (!v.clientWidth || !v.clientHeight) return;
+  camera.aspect = v.clientWidth / v.clientHeight; camera.updateProjectionMatrix();
   renderer.setSize(v.clientWidth, v.clientHeight);
 }
-
 async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}) });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.message || "error");
-  return j;
-}
-
-async function loadModel(url, body) {
-  $("solveInfo").textContent = "読込中…";
-  try { model = await post(url, body); }
-  catch (e) { alert("読込失敗: " + e.message); $("solveInfo").textContent = ""; return; }
-  stat = null; modal = null; curMode = 0;
-  $("modelName").textContent = "モデル: " + model.name;
-  const nn = Object.keys(model.nodes).length, ne = model.elements.length;
-  let info = `節点 ${nn} / 要素 ${ne} / 支点 ${Object.keys(model.supports).length}`;
-  const rep = model.report;
-  if (rep) {
-    if (rep.releases) info += `<br>端部ピン ${rep.releases}（うち半剛接 ${rep.partial_fixity || 0}）`;
-    if (rep.section_name_failed && Object.keys(rep.section_name_failed).length)
-      info += `<br>諸元未取得の断面: ${Object.keys(rep.section_name_failed).join(",")}`;
-    if (rep.not_reflected && rep.not_reflected.length)
-      info += `<br><span class="warn">未反映: ${rep.not_reflected.join("<br>")}</span>`;
-  }
-  $("modelInfo").innerHTML = info;
-  const sel = $("lcSelect"); sel.innerHTML = "";
-  (model.load_cases || []).forEach(lc => addOpt(sel, lc, lc));
-  (model.combos || []).forEach(c => addOpt(sel, c, "組合せ " + c));
-  $("solveInfo").textContent = ""; $("modeTable").innerHTML = ""; $("modeSelect").innerHTML = "";
-  drawAll(); fitView(); renderResults();
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.message || "error"); return j;
 }
 function addOpt(sel, v, t) { const o = document.createElement("option"); o.value = v; o.textContent = t; sel.appendChild(o); }
+function msg(text, cls) { const d = document.createElement("div"); if (cls) d.className = cls; d.innerHTML = text; $("msg").appendChild(d); $("msg").scrollTop = 1e9; }
+function status(t) { $("status").textContent = t; }
 
+// ---------------- モデル ----------------
+async function loadModel(url, body) {
+  status("読込中…");
+  try { model = await post(url, body); } catch (e) { msg("読込失敗: " + e.message, "e"); status("読込失敗"); return; }
+  stat = null; modal = null; gx = null; curMode = 0;
+  $("title").textContent = `framesolver - [${model.name}]`;
+  const sel = $("lcSelect"); sel.innerHTML = "";
+  (model.load_cases || []).forEach(lc => addOpt(sel, lc, lc + "（ST）"));
+  (model.combos || []).forEach(c => addOpt(sel, c, c + "（CB）"));
+  const nn = Object.keys(model.nodes).length;
+  let info = `節点 ${nn}<br>要素 ${model.elements.length}<br>支点 ${Object.keys(model.supports).length}`;
+  const rep = model.report;
+  msg(`モデル読込: ${model.name}（節点 ${nn}・要素 ${model.elements.length}）`, "ok");
+  if (rep) {
+    if (rep.units) info += `<br>Gen NX の単位 ${rep.units}`;
+    if (rep.releases) info += `<br>端部ピン ${rep.releases}（半剛接 ${rep.partial_fixity || 0}）`;
+    (rep.not_reflected || []).forEach(t => msg("未反映: " + t, "w"));
+    if (rep.not_reflected && rep.not_reflected.length) info += `<br><span class="warn">未反映 ${rep.not_reflected.length} 件（メッセージ参照）</span>`;
+  }
+  $("modelInfo").innerHTML = info;
+  buildTree(); drawAll(); setView("auto"); renderTable(); status("準備完了");
+}
 function V(a) { return new THREE.Vector3(a[0], a[1], a[2]); }
 function bounds() { const b = new THREE.Box3(); for (const k in model.nodes) b.expandByPoint(V(model.nodes[k])); return b; }
 function span() { return bounds().getSize(new THREE.Vector3()).length() || 1000; }
+function nodeP(k) { return V(model.nodes[k]); }
 
-function fitView() {
+function setView(kind) {
   const b = bounds(); const c = new THREE.Vector3(); b.getCenter(c);
-  const sz = b.getSize(new THREE.Vector3());
-  const size = sz.length() || 1000;
+  const sz = b.getSize(new THREE.Vector3()); const s = sz.length() || 1000;
+  if (kind === "auto") kind = sz.y < 1e-6 * s ? "front" : (sz.x < 1e-6 * s ? "side" : "iso");
+  const d = s * 1.7;
+  const dir = { iso: [0.6, -0.9, 0.55], front: [0, -1, 0.0001], side: [1, 0, 0.0001], top: [0, -0.0001, 1], fit: null }[kind];
   controls.target.copy(c);
-  // 平面的なモデル（梁の立面など）は正面（-Y 方向）から見る
-  if (sz.y < 1e-6 * size) camera.position.set(c.x, c.y - size * 1.6, c.z + size * 0.05);
-  else camera.position.set(c.x + size * 0.8, c.y - size * 1.0, c.z + size * 0.7);
-  camera.near = size / 1000; camera.far = size * 50; camera.updateProjectionMatrix();
+  if (dir) camera.position.set(c.x + dir[0] * d, c.y + dir[1] * d, c.z + dir[2] * d);
+  else { const v = camera.position.clone().sub(c).normalize(); camera.position.copy(c.clone().addScaledVector(v, d)); }
+  camera.near = s / 2000; camera.far = s * 100; camera.updateProjectionMatrix();
 }
 
-function clear(g) { while (g.children.length) { const c = g.children[0]; g.remove(c); if (c.geometry) c.geometry.dispose(); } }
+// 局所座標（Python core.local_axes と同じ規約）
+function localAxes(p1, p2, angle) {
+  const x = p2.clone().sub(p1).normalize();
+  let z = Math.abs(x.z) > 0.9999 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+  z = z.sub(x.clone().multiplyScalar(z.dot(x))).normalize();
+  let y = new THREE.Vector3().crossVectors(z, x);
+  if (angle) { const a = angle * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const y2 = y.clone().multiplyScalar(c).addScaledVector(z, s), z2 = y.clone().multiplyScalar(-s).addScaledVector(z, c); y = y2; z = z2; }
+  return { x, y, z };
+}
+
+// ---------------- 描画 ----------------
+function clear(g) { while (g.children.length) { const c = g.children[0]; g.remove(c); c.traverse && c.traverse(o => { if (o.geometry) o.geometry.dispose(); }); } }
 function line(pts, color, opacity) {
   const g = new THREE.BufferGeometry().setFromPoints(pts);
-  const m = new THREE.LineBasicMaterial({ color, transparent: opacity !== undefined, opacity: opacity === undefined ? 1 : opacity });
-  return new THREE.Line(g, m);
+  return new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: opacity !== undefined, opacity: opacity === undefined ? 1 : opacity }));
+}
+function cline(pts, cols) {      // 頂点ごとに色
+  const g = new THREE.BufferGeometry().setFromPoints(pts);
+  const a = new Float32Array(cols.length * 3); cols.forEach((c, i) => { a[3 * i] = c.r; a[3 * i + 1] = c.g; a[3 * i + 2] = c.b; });
+  g.setAttribute("color", new THREE.BufferAttribute(a, 3));
+  return new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true }));
+}
+function arrow(from, to, color, head) {
+  const d = to.clone().sub(from); const len = d.length(); if (len < 1e-9) return new THREE.Group();
+  return new THREE.ArrowHelper(d.normalize(), from, len, color, head || len * 0.25, (head || len * 0.25) * 0.55);
 }
 
-function drawAll() { drawModel(); drawDeformed(); drawDiagram(); drawReactions(); buildOverlay(); }
+function drawAll() { drawModel(); drawLoads(); drawDeformed(); drawDiagram(); drawReactions(); updateLegend(); buildOverlay(); badge(); }
 
 function drawModel() {
-  clear(groupUndeformed); clear(groupLabels);
-  const sp = span(); const r = sp / 300;
-  const dim = stat && $("chkDeformed").checked;
+  clear(G.model);
+  const r = span() / 400; const dim = stat && $("chkDeformed").checked;
+  let maxAx = 1;
+  const colorByForce = $("chkForce").checked && stat;
+  if (colorByForce) for (const id in stat.diagrams) maxAx = Math.max(maxAx, ...stat.diagrams[id].N.map(Math.abs));
   for (const e of model.elements) {
-    const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]);
-    const col = e.type === "BEAM" ? 0x8fa3bf : 0xc08f5a;
-    const l = line([p1, p2], col, dim ? 0.45 : 1); l.userData = { elem: e }; groupUndeformed.add(l);
-    // ピン端は小さな白丸
+    const p1 = nodeP(e.n1), p2 = nodeP(e.n2);
+    let col = e.type === "BEAM" ? 0x1f4fa8 : 0x9a6a1f;
+    if (colorByForce && stat.diagrams[e.id]) col = rainbow(0.5 + 0.5 * stat.diagrams[e.id].N[0] / maxAx).getHex();
+    const l = line([p1, p2], col, dim ? 0.35 : 1); l.userData = { elem: e }; G.model.add(l);
     [[e.pin && e.pin[0], p1, p2], [e.pin && e.pin[1], p2, p1]].forEach(([pin, a, b]) => {
       if (!pin) return;
-      const s = new THREE.Mesh(new THREE.SphereGeometry(r * 0.8, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      s.position.copy(a.clone().lerp(b, Math.min(0.08, r * 3 / a.distanceTo(b)))); groupUndeformed.add(s);
+      const s = new THREE.Mesh(new THREE.SphereGeometry(r * 0.9, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      const ring = new THREE.Mesh(new THREE.SphereGeometry(r * 1.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0x1f4fa8, wireframe: true }));
+      const pos = a.clone().lerp(b, Math.min(0.08, r * 4 / a.distanceTo(b))); s.position.copy(pos); ring.position.copy(pos); G.model.add(s, ring);
     });
   }
   for (const k in model.nodes) {
     const sup = model.supports[k];
-    const s = new THREE.Mesh(new THREE.SphereGeometry(sup ? r * 1.6 : r, 8, 8),
-      new THREE.MeshBasicMaterial({ color: sup ? 0x2fd08f : 0x5a6b85 }));
-    s.position.copy(V(model.nodes[k])); s.userData = { node: k }; groupUndeformed.add(s);
-    if (sup) groupUndeformed.add(supportSymbol(V(model.nodes[k]), sup, r * 5));
+    const s = new THREE.Mesh(new THREE.SphereGeometry(r, 6, 6), new THREE.MeshBasicMaterial({ color: sup ? 0x0a7a3d : 0x555555 }));
+    s.position.copy(nodeP(k)); s.userData = { node: k }; G.model.add(s);
+    if (sup) G.model.add(supportSymbol(nodeP(k), sup, span() / 60));
   }
-  if ($("chkNodeIds").checked) for (const k in model.nodes) groupLabels.add(spriteLabel(k, V(model.nodes[k])));
 }
-
-// 支点記号: 固定=四角、ピン=三角、ローラー=三角＋線（立面 XZ 面に描く）
-function supportSymbol(p, f, s) {
-  const g = new THREE.Group();
-  const rot = f[3] && f[4] && f[5];
-  const col = 0x2fd08f;
-  if (rot) {
+function supportSymbol(p, f, s) {        // 固定=ハッチ付き線、ピン=三角、ローラー=三角＋線
+  const g = new THREE.Group(); const col = 0x0a7a3d;
+  if (f[3] && f[4] && f[5]) {
     g.add(line([p.clone().add(new THREE.Vector3(-s, 0, 0)), p.clone().add(new THREE.Vector3(s, 0, 0))], col));
     for (let i = -2; i <= 2; i++) g.add(line([p.clone().add(new THREE.Vector3(i * s / 2.5, 0, 0)), p.clone().add(new THREE.Vector3(i * s / 2.5 - s / 3, 0, -s / 2))], col));
   } else {
     const a = p.clone().add(new THREE.Vector3(-s * 0.6, 0, -s)), b = p.clone().add(new THREE.Vector3(s * 0.6, 0, -s));
     g.add(line([p, a, b, p], col));
-    if (!f[0]) g.add(line([a.clone().add(new THREE.Vector3(-s * 0.3, 0, -s * 0.3)), b.clone().add(new THREE.Vector3(s * 0.3, 0, -s * 0.3))], col));
+    if (!f[0]) g.add(line([a.clone().add(new THREE.Vector3(-s * 0.3, 0, -s * 0.35)), b.clone().add(new THREE.Vector3(s * 0.3, 0, -s * 0.35))], col));
   }
   return g;
 }
 
-function spriteLabel(text, pos) {
-  const cv = document.createElement("canvas"); cv.width = 128; cv.height = 64;
-  const ctx = cv.getContext("2d"); ctx.fillStyle = "#ffd86b"; ctx.font = "32px sans-serif"; ctx.fillText(text, 8, 40);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true }));
-  const s = span() / 25; sp.scale.set(s, s / 2, 1); sp.position.copy(pos); return sp;
+// ---- 荷重（ケース／組合せ）----
+function loadTerms(lc) {
+  if (!model.loads) return [];
+  if (model.loads.combos && model.loads.combos[lc]) return Object.entries(model.loads.combos[lc]);
+  return [[lc, 1]];
 }
-
-// ---- 変形図（部材途中も曲線） ----
-function defScale(maxd) { return (parseFloat($("scale").value) / 100) * (span() * 0.12) / Math.max(maxd, 1e-12); }
-
-function drawDeformed(phase) {
-  clear(groupDeformed);
-  if (modal && modal.modes.length && !stat) {
-    const sh = modal.modes[curMode].shape;
-    let maxd = 1e-12; for (const k in sh) maxd = Math.max(maxd, Math.hypot(sh[k][0], sh[k][1], sh[k][2]));
-    const f = defScale(maxd) * (phase === undefined ? 1 : phase);
-    for (const e of model.elements) {
-      const a = V(model.nodes[e.n1]).addScaledVector(V(sh[e.n1]), f), b = V(model.nodes[e.n2]).addScaledVector(V(sh[e.n2]), f);
-      groupDeformed.add(line([a, b], 0xff5c7a));
+function drawLoads() {
+  clear(G.loads);
+  if (!$("chkLoads").checked || !model.loads) return;
+  const lc = $("lcSelect").value; const terms = loadTerms(lc);
+  const Lref = span() * 0.08; const col = 0xe8590c;
+  let maxP = 1e-9, maxW = 1e-9;
+  for (const [c] of terms) { const d = model.loads.cases[c]; if (!d) continue;
+    d.nodal.forEach(n => maxP = Math.max(maxP, Math.hypot(n[1], n[2], n[3])));
+    d.beam.forEach(b => b.type === "POINT" ? maxP = Math.max(maxP, Math.abs(b.w)) : maxW = Math.max(maxW, Math.abs(b.w), Math.abs(b.w2))); }
+  for (const [c, fac] of terms) {
+    const d = model.loads.cases[c]; if (!d) continue;
+    for (const n of d.nodal) {
+      const F = new THREE.Vector3(n[1], n[2], n[3]).multiplyScalar(fac); const mag = F.length(); if (mag < 1e-9) continue;
+      const p = nodeP(n[0]); const len = Lref * Math.max(0.35, mag / maxP);
+      G.loads.add(arrow(p.clone().addScaledVector(F.clone().normalize(), -len), p, col));
     }
-    return;
-  }
-  if (!stat || !$("chkDeformed").checked) return;
-  const f = defScale(maxDisp());
-  for (const e of model.elements) {
-    const dg = stat.diagrams[e.id]; const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]);
-    if (!dg) { groupDeformed.add(line([p1.clone().addScaledVector(V(stat.disp[e.n1]), f), p2.clone().addScaledVector(V(stat.disp[e.n2]), f)], 0xff5c7a)); continue; }
-    const dir = p2.clone().sub(p1); const pts = [];
-    for (let i = 0; i < dg.x.length; i++) pts.push(p1.clone().addScaledVector(dir, dg.x[i] / dg.L).addScaledVector(V(dg.defo[i]), f));
-    groupDeformed.add(line(pts, 0xff5c7a));
+    for (const b of d.beam) {
+      const e = model.elements.find(x => x.id === b.elem); if (!e) continue;
+      const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const L = p1.distanceTo(p2); const ax = localAxes(p1, p2, e.angle || 0);
+      const dv = { global_x: new THREE.Vector3(1, 0, 0), global_y: new THREE.Vector3(0, 1, 0), global_z: new THREE.Vector3(0, 0, 1),
+        local_x: ax.x, local_y: ax.y, local_z: ax.z }[b.dir.toLowerCase()];
+      const at = s => p1.clone().lerp(p2, s / L);
+      if (b.type === "POINT") {
+        const v = b.w * fac; const len = Lref * Math.max(0.35, Math.abs(v) / maxP); const p = at(b.a);
+        G.loads.add(arrow(p.clone().addScaledVector(dv, -Math.sign(v) * len), p, col));
+        continue;
+      }
+      const a = b.type === "UNIFORM" ? 0 : b.a, bb = b.type === "UNIFORM" ? L : (b.b === null ? L : b.b);
+      const n = Math.max(3, Math.round(9 * (bb - a) / L)); const tails = [];
+      for (let i = 0; i <= n; i++) {
+        const s = a + (bb - a) * i / n; const w = (b.w + (b.w2 - b.w) * i / n) * fac;
+        const len = Lref * 0.6 * Math.abs(w) / maxW; const p = at(s); const tail = p.clone().addScaledVector(dv, -Math.sign(w || 1) * len);
+        tails.push(tail); if (len > 1e-9) G.loads.add(arrow(tail, p, col, Lref * 0.12));
+      }
+      G.loads.add(line(tails, col));
+    }
   }
 }
+
+// ---- 変形図（コンター） ----
+function dcomp(d) { const c = $("dispComp").value; return c === "DX" ? d[0] : c === "DY" ? d[1] : c === "DZ" ? d[2] : Math.hypot(d[0], d[1], d[2]); }
+function defScale(maxd) { return (parseFloat($("scale").value) / 100) * (span() * 0.12) / Math.max(maxd, 1e-12); }
 function maxDisp() {
   let m = 1e-12;
   for (const k in stat.disp) { const d = stat.disp[k]; m = Math.max(m, Math.hypot(d[0], d[1], d[2])); }
   for (const id in stat.diagrams) for (const d of stat.diagrams[id].defo) m = Math.max(m, Math.hypot(d[0], d[1], d[2]));
   return m;
 }
-
-// ---- 応力図 ----
-function diagOffsetDir(dg, comp) {
-  const c = COMP[comp]; const a = c.axis === "Z" ? dg.axisZ : dg.axisY;
-  return new THREE.Vector3(a[0], a[1], a[2]).multiplyScalar(c.sgn);
+function dispRange() {
+  let lo = Infinity, hi = -Infinity;
+  for (const id in stat.diagrams) for (const d of stat.diagrams[id].defo) { const v = dcomp(d); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (const k in stat.disp) { const v = dcomp(stat.disp[k]); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (!isFinite(lo)) lo = hi = 0; if (hi - lo < 1e-12) { hi += 1e-9; lo -= 1e-9; }
+  return [lo, hi];
 }
-function diagScaleFactor(comp) {
-  let maxv = 1e-12;
-  for (const id in stat.diagrams) for (const v of stat.diagrams[id][comp]) maxv = Math.max(maxv, Math.abs(v));
-  return span() * 0.10 / maxv * parseFloat($("diagScale").value) / 40;
-}
-function drawDiagram() {
-  clear(groupDiagram);
-  const comp = $("diagComp").value;
-  if (!comp || !stat || !stat.diagrams) return;
-  const off = diagScaleFactor(comp);
-  const col = (comp === "sigma" || comp === "tau") ? 0xffc14d : (comp[0] === "M" ? 0x4dd2ff : comp[0] === "Q" ? 0x9cff6b : 0xff9de2);
+function drawDeformed(phase) {
+  clear(G.deformed);
+  if (modal && modal.modes.length && !stat) {
+    const sh = modal.modes[curMode].shape; let maxd = 1e-12;
+    for (const k in sh) maxd = Math.max(maxd, Math.hypot(sh[k][0], sh[k][1], sh[k][2]));
+    const f = defScale(maxd) * (phase === undefined ? 1 : phase);
+    for (const e of model.elements) G.deformed.add(line([nodeP(e.n1).addScaledVector(V(sh[e.n1]), f), nodeP(e.n2).addScaledVector(V(sh[e.n2]), f)], 0xd4202c));
+    return;
+  }
+  if (!stat || !$("chkDeformed").checked) return;
+  const f = defScale(maxDisp()); const [lo, hi] = dispRange(); const useC = !!$("dispComp").value;
   for (const e of model.elements) {
-    const dg = stat.diagrams[e.id]; if (!dg) continue;
-    const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]);
-    const ax = diagOffsetDir(dg, comp); const dir = p2.clone().sub(p1);
-    const vals = dg[comp]; const pts = [p1.clone()];
+    const dg = stat.diagrams[e.id]; const p1 = nodeP(e.n1), p2 = nodeP(e.n2); if (!dg) continue;
+    const dir = p2.clone().sub(p1); const pts = [], cols = [];
     for (let i = 0; i < dg.x.length; i++) {
-      const base = p1.clone().addScaledVector(dir, dg.x[i] / dg.L);
-      const tip = base.clone().addScaledVector(ax, vals[i] * off);
-      pts.push(tip);
-      groupDiagram.add(line([base, tip], col, 0.35));   // ハッチ
+      pts.push(p1.clone().addScaledVector(dir, dg.x[i] / dg.L).addScaledVector(V(dg.defo[i]), f));
+      cols.push(useC ? rainbow(band((dcomp(dg.defo[i]) - lo) / (hi - lo))) : new THREE.Color(0xd4202c));
     }
-    pts.push(p2.clone());
-    groupDiagram.add(line(pts, col));
+    G.deformed.add(cline(pts, cols));
   }
 }
 
+// ---- 断面力図（引張側、コンター色） ----
+function diagDir(dg, comp) { const c = COMP[comp]; const a = c.axis === "Z" ? dg.axisZ : dg.axisY; return new THREE.Vector3(a[0], a[1], a[2]).multiplyScalar(c.sgn); }
+function diagRange(comp) {
+  let lo = Infinity, hi = -Infinity, mx = 1e-12;
+  for (const id in stat.diagrams) for (const v of stat.diagrams[id][comp]) { lo = Math.min(lo, v); hi = Math.max(hi, v); mx = Math.max(mx, Math.abs(v)); }
+  if (hi - lo < 1e-12) { hi += 1e-9; lo -= 1e-9; }
+  return [lo, hi, mx];
+}
+function diagScale(comp) { return span() * 0.10 / diagRange(comp)[2] * parseFloat($("diagScale").value) / 40; }
+function drawDiagram() {
+  clear(G.diagram);
+  const comp = $("diagComp").value; if (!comp || !stat || !stat.diagrams) return;
+  const off = diagScale(comp); const [lo, hi] = diagRange(comp);
+  for (const e of model.elements) {
+    const dg = stat.diagrams[e.id]; if (!dg) continue;
+    const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const ax = diagDir(dg, comp); const dir = p2.clone().sub(p1);
+    const vals = dg[comp]; const pts = [p1.clone()], cols = [rainbow(band((vals[0] - lo) / (hi - lo)))];
+    for (let i = 0; i < dg.x.length; i++) {
+      const base = p1.clone().addScaledVector(dir, dg.x[i] / dg.L); const tip = base.clone().addScaledVector(ax, vals[i] * off);
+      const c = rainbow(band((vals[i] - lo) / (hi - lo)));
+      pts.push(tip); cols.push(c); G.diagram.add(cline([base, tip], [c, c]));
+    }
+    pts.push(p2.clone()); cols.push(cols[cols.length - 1]);
+    G.diagram.add(cline(pts, cols));
+  }
+}
 function drawReactions() {
-  clear(groupReactions);
+  clear(G.reactions);
   if (!stat || !$("chkReactions").checked) return;
   const L = span() * 0.07; let maxR = 1e-9;
   for (const k in stat.reactions) { const R = stat.reactions[k]; maxR = Math.max(maxR, Math.hypot(R[0], R[1], R[2])); }
   for (const k in stat.reactions) {
     const R = stat.reactions[k]; const mag = Math.hypot(R[0], R[1], R[2]); if (mag < maxR * 1e-6) continue;
     const d = new THREE.Vector3(R[0], R[1], R[2]).normalize(); const len = L * Math.max(0.3, mag / maxR);
-    const origin = V(model.nodes[k]).addScaledVector(d, -len);
-    groupReactions.add(new THREE.ArrowHelper(d, origin, len, 0x2fd08f, len * 0.25, len * 0.15));
+    G.reactions.add(arrow(nodeP(k).addScaledVector(d, -len), nodeP(k), 0x0a7a3d));
   }
 }
-
-// ---- 画面上の数値（節点・部材端に表示） ----
-function fmtN(v, d) { if (Math.abs(v) < 0.5 * Math.pow(10, -d)) v = 0; return v.toFixed(d); }
-function addLabel(p, text, cls) { overlay.push({ p, text, cls }); }
-
-function labelLimit() {
-  const v = $("labelMax").value;
-  if (v === "all" || model.elements.length <= 60) return Infinity;
-  return parseInt(v);
+function updateLegend() {
+  const comp = $("diagComp").value;
+  if (stat && comp) { const [lo, hi] = diagRange(comp); const c = COMP[comp];
+    legend(`梁要素の断面力 ${c.name}`, c.cv(lo), c.cv(hi), c.unit(), `荷重 ${stat.lc}`); return; }
+  if (stat && $("chkDeformed").checked && $("dispComp").value) { const [lo, hi] = dispRange();
+    legend(`変位 ${$("dispComp").value === "D" ? "DXYZ" : $("dispComp").value}`, cL(lo), cL(hi), uL(), `荷重 ${stat.lc}`); return; }
+  legend(null);
 }
+function badge() {
+  const lc = $("lcSelect").value; let t = `荷重: ${lc || "—"}`;
+  if (model.loads) { const tot = [0, 0, 0]; let sw = false;
+    for (const [c, f] of loadTerms(lc)) { const d = model.loads.cases[c]; if (!d) continue; d.total.forEach((v, i) => tot[i] += f * v); if (d.selfweight) sw = true; }
+    t += `　荷重合計 FX ${fmt(cF(tot[0]), dF())}  FY ${fmt(cF(tot[1]), dF())}  FZ ${fmt(cF(tot[2]), dF())} ${uF()}${sw ? "（自重を含む）" : ""}`; }
+  $("lcBadge").textContent = t;
+}
+
+// ---------------- 画面上の数値 ----------------
+function addLabel(p, text, cls) { overlay.push({ p, text, cls }); }
+function labelLimit() { const v = $("labelMax").value; return (v === "all" || model.elements.length <= 60) ? Infinity : parseInt(v); }
+function topN(items, n) { return items.length <= n ? items : items.slice().sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, n); }
 function buildOverlay() {
-  overlay = [];
-  const LIM = model ? labelLimit() : Infinity;
-  const box = $("labels"); box.innerHTML = "";
+  overlay = []; const box = $("labels"); box.innerHTML = "";
+  if (!model) return;
+  const LIM = labelLimit();
+  if ($("chkNodeIds").checked) for (const k in model.nodes) addLabel(nodeP(k), k, "lb-id");
+  if ($("chkElemIds").checked) for (const e of model.elements) addLabel(nodeP(e.n1).lerp(nodeP(e.n2), 0.5), "E" + e.id, "lb-id");
+  // 荷重値
+  if ($("chkLoads").checked && $("chkLoadVal").checked && model.loads) {
+    const lc = $("lcSelect").value; const Lref = span() * 0.08; const items = [];
+    for (const [c, fac] of loadTerms(lc)) {
+      const d = model.loads.cases[c]; if (!d) continue;
+      for (const n of d.nodal) { const F = [n[1], n[2], n[3]].map(v => v * fac); const parts = [];
+        ["FX", "FY", "FZ"].forEach((nm, i) => { if (Math.abs(F[i]) > 1e-9) parts.push(`${nm} ${fmt(cF(F[i]), 2)}`); });
+        if (parts.length) items.push([nodeP(n[0]).add(new THREE.Vector3(0, 0, Lref * 1.1)), Math.hypot(...F), parts.join(" ") + ` ${uF()}`]); }
+      for (const b of d.beam) { const e = model.elements.find(x => x.id === b.elem); if (!e) continue;
+        const p1 = nodeP(e.n1), p2 = nodeP(e.n2), L = p1.distanceTo(p2);
+        const dl = { global_x: "GX", global_y: "GY", global_z: "GZ", local_x: "LX", local_y: "LY", local_z: "LZ" }[b.dir.toLowerCase()];
+        if (b.type === "POINT") items.push([p1.clone().lerp(p2, b.a / L).add(new THREE.Vector3(0, 0, Lref * 1.1)), Math.abs(b.w * fac), `${dl} ${fmt(cF(b.w * fac), 2)} ${uF()}`]);
+        else { const a = b.type === "UNIFORM" ? 0 : b.a, bb = b.type === "UNIFORM" ? L : (b.b === null ? L : b.b);
+          const txt = b.w === b.w2 ? fmtS(cW(b.w * fac)) : `${fmtS(cW(b.w * fac))}〜${fmtS(cW(b.w2 * fac))}`;
+          items.push([p1.clone().lerp(p2, (a + bb) / 2 / L).add(new THREE.Vector3(0, 0, Lref * 0.75)), Math.abs(b.w * fac), `${dl} ${txt} ${uW()}`]); } }
+    }
+    for (const [p, , t] of topN(items, Math.min(400, LIM))) addLabel(p, t, "lb-load");
+  }
   if (stat) {
     const f = $("chkDeformed").checked ? defScale(maxDisp()) : 0;
-    const pos = k => V(model.nodes[k]).addScaledVector(V(stat.disp[k]), f);
-    // 変位
-    const dc = $("dispComp").value;
-    if (dc) {
-      const idx = { DX: 0, DY: 1, DZ: 2 }[dc];
-      let items = Object.keys(stat.disp).filter(k => { const sp = model.supports[k]; return !(sp && (idx === undefined ? sp[0] && sp[1] && sp[2] : sp[idx])); })
-        .map(k => { const d = stat.disp[k]; return [k, idx === undefined ? Math.hypot(d[0], d[1], d[2]) : d[idx]]; });
-      items = topN(items, Math.min(300, LIM));
-      for (const [k, v] of items) addLabel(pos(k), `${dc} ${fmtN(v, 3)}`, "lb-disp");
-      // 部材途中の最大たわみ（端の値より大きいとき）
+    const dc = $("dispComp").value || "DZ"; const idx = { DX: 0, DY: 1, DZ: 2 }[dc];
+    if ($("chkDispVal").checked) {
+      let items = Object.keys(stat.disp).filter(k => { const s = model.supports[k]; return !(s && (idx === undefined ? s[0] && s[1] && s[2] : s[idx])); })
+        .map(k => [k, idx === undefined ? Math.hypot(...stat.disp[k].slice(0, 3)) : stat.disp[k][idx]]);
+      for (const [k, v] of topN(items, Math.min(300, LIM))) addLabel(nodeP(k).addScaledVector(V(stat.disp[k]), f), fmt(cL(v), dL() - 1), "lb-disp");
       const mids = [];
-      for (const e of model.elements) {
-        const dg = stat.diagrams[e.id]; if (!dg) continue;
-        const comp = d => idx === undefined ? Math.hypot(d[0], d[1], d[2]) : d[idx];
-        let im = 0; dg.defo.forEach((d, i) => { if (Math.abs(comp(d)) > Math.abs(comp(dg.defo[im]))) im = i; });
-        const n = dg.defo.length - 1, vm = comp(dg.defo[im]);
-        if (im === 0 || im === n || Math.abs(vm) <= Math.max(Math.abs(comp(dg.defo[0])), Math.abs(comp(dg.defo[n]))) * 1.0001 + 1e-9) continue;
-        const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]);
-        mids.push([p1.clone().lerp(p2, dg.x[im] / dg.L).addScaledVector(V(dg.defo[im]), f), vm]);
-      }
-      for (const [p, v] of topN(mids, Math.min(200, LIM))) addLabel(p, `${dc} ${fmtN(v, 3)}`, "lb-disp");
+      for (const e of model.elements) { const dg = stat.diagrams[e.id]; if (!dg) continue;
+        const cv = d => idx === undefined ? Math.hypot(d[0], d[1], d[2]) : d[idx];
+        let im = 0; dg.defo.forEach((d, i) => { if (Math.abs(cv(d)) > Math.abs(cv(dg.defo[im]))) im = i; });
+        const n = dg.defo.length - 1, vm = cv(dg.defo[im]);
+        if (im === 0 || im === n || Math.abs(vm) <= Math.max(Math.abs(cv(dg.defo[0])), Math.abs(cv(dg.defo[n]))) * 1.0001 + 1e-9) continue;
+        mids.push([nodeP(e.n1).lerp(nodeP(e.n2), dg.x[im] / dg.L).addScaledVector(V(dg.defo[im]), f), vm]); }
+      for (const [p, v] of topN(mids, Math.min(200, LIM))) addLabel(p, fmt(cL(v), dL() - 1), "lb-disp");
     }
-    // 反力
-    if ($("chkReactVal").checked) {
+    if ($("chkReactions").checked) {
       const rk = topN(Object.keys(stat.reactions).map(k => [k, Math.hypot(...stat.reactions[k].slice(0, 3))]), LIM).map(a => a[0]);
-      for (const k of rk) {
-        const R = stat.reactions[k]; const parts = [];
-        ["FX", "FY", "FZ"].forEach((n, i) => { if (Math.abs(R[i]) > 1e-3) parts.push(`${n} ${fmtN(R[i] / 1e3, 2)}`); });
-        ["MX", "MY", "MZ"].forEach((n, i) => { if (Math.abs(R[3 + i]) > 1) parts.push(`${n} ${fmtN(R[3 + i] / 1e6, 2)}`); });
-        if (parts.length) addLabel(V(model.nodes[k]).add(new THREE.Vector3(0, 0, -span() * 0.03)), parts.join("<br>"), "lb-react");
-      }
+      for (const k of rk) { const R = stat.reactions[k]; const parts = [];
+        ["FX", "FY", "FZ"].forEach((n, i) => { if (Math.abs(R[i]) > 1e-3) parts.push(`${n} ${fmt(cF(R[i]), 2)}`); });
+        ["MX", "MY", "MZ"].forEach((n, i) => { if (Math.abs(R[3 + i]) > 1) parts.push(`${n} ${fmt(cM(R[3 + i]), 2)}`); });
+        if (parts.length) addLabel(nodeP(k).add(new THREE.Vector3(0, 0, -span() * 0.05)), parts.join("<br>"), "lb-react"); }
     }
-    // 応力図の値（i 端・j 端・途中の最大）
     const comp = $("diagComp").value;
     if (comp && $("chkDiagVal").checked) {
-      const c = COMP[comp]; const off = diagScaleFactor(comp); const items = [];
-      for (const e of model.elements) {
-        const dg = stat.diagrams[e.id]; if (!dg) continue;
-        const p1 = V(model.nodes[e.n1]), p2 = V(model.nodes[e.n2]); const ax = diagOffsetDir(dg, comp); const dir = p2.clone().sub(p1);
-        const vals = dg[comp]; const n = vals.length;
+      const c = COMP[comp]; const off = diagScale(comp); const items = [];
+      for (const e of model.elements) { const dg = stat.diagrams[e.id]; if (!dg) continue;
+        const p1 = nodeP(e.n1), dir = nodeP(e.n2).sub(p1); const ax = diagDir(dg, comp); const vals = dg[comp]; const n = vals.length;
         const at = i => p1.clone().addScaledVector(dir, dg.x[i] / dg.L).addScaledVector(ax, vals[i] * off);
         const pick = [0, n - 1];
-        // 途中の極値（増減が変わる点）と、集中荷重位置（同じ x が 2 回）の直前・直後
         for (let i = 1; i < n - 1; i++) {
           if (Math.abs(dg.x[i] - dg.x[i + 1]) < 1e-6) { pick.push(i, i + 1); continue; }
           if (Math.abs(dg.x[i] - dg.x[i - 1]) < 1e-6) continue;
-          const a = vals[i] - vals[i - 1], b = vals[i + 1] - vals[i];
-          if (a * b < 0) pick.push(i);
+          if ((vals[i] - vals[i - 1]) * (vals[i + 1] - vals[i]) < 0) pick.push(i);
         }
         const seen = new Set();
-        for (const i of [...new Set(pick)]) {
-          const v = vals[i] * c.k; if (Math.abs(v) < 0.005) continue;
-          const key = dg.x[i].toFixed(1) + ":" + v.toFixed(2); if (seen.has(key)) continue; seen.add(key);
-          items.push([at(i), v, Math.abs(vals[i])]);
-        }
-      }
+        for (const i of [...new Set(pick)]) { const v = c.cv(vals[i]); if (Math.abs(v) < 0.005) continue;
+          const key = dg.x[i].toFixed(1) + ":" + v.toFixed(2); if (seen.has(key)) continue; seen.add(key); items.push([at(i), v, Math.abs(vals[i])]); } }
       items.sort((a, b) => b[2] - a[2]);
-      for (const [p, v] of items.slice(0, Math.min(400, LIM))) addLabel(p, fmtN(v, 2), "lb-diag");
+      for (const [p, v] of items.slice(0, Math.min(400, LIM))) addLabel(p, fmt(v, 2), "lb-diag");
     }
   }
   for (const o of overlay) { const d = document.createElement("div"); d.className = "lb " + o.cls; d.innerHTML = o.text; box.appendChild(d); o.el = d; }
   placeOverlay();
 }
-function topN(items, n) {
-  if (items.length <= n) return items;
-  return items.slice().sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, n);
-}
 function placeOverlay() {
   if (!overlay.length) return;
   const v = $("view"); const w = v.clientWidth, h = v.clientHeight;
-  for (const o of overlay) {
-    const q = o.p.clone().project(camera);
+  for (const o of overlay) { const q = o.p.clone().project(camera);
     if (q.z > 1 || q.z < -1) { o.el.style.display = "none"; continue; }
-    o.el.style.display = "";
-    o.el.style.transform = `translate(${((q.x + 1) / 2 * w).toFixed(1)}px, ${((1 - q.y) / 2 * h).toFixed(1)}px) translate(-50%, -120%)`;
-  }
+    o.el.style.display = ""; o.el.style.transform = `translate(${((q.x + 1) / 2 * w).toFixed(1)}px, ${((1 - q.y) / 2 * h).toFixed(1)}px) translate(-50%, -115%)`; }
 }
 
+// ---------------- クリック ----------------
 function onClick(ev) {
   const rect = renderer.domElement.getBoundingClientRect();
-  mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-  mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(mouse, camera);
-  raycaster.params.Line.threshold = span() / 150;
-  const hits = raycaster.intersectObjects(groupUndeformed.children, false).filter(h => h.object.userData.node || h.object.userData.elem);
+  mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1; mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera); raycaster.params.Line.threshold = span() / 150;
+  const hits = raycaster.intersectObjects(G.model.children, false).filter(h => h.object.userData.node || h.object.userData.elem);
   if (!hits.length) return;
   const ud = hits[0].object.userData;
   if (ud.node) {
-    let s = `<b>節点 ${ud.node}</b>  (${model.nodes[ud.node].map(x => x.toFixed(0)).join(", ")})`;
-    if (stat && stat.disp[ud.node]) { const d = stat.disp[ud.node];
-      s += `<br>DX ${fmtN(d[0], 3)}  DY ${fmtN(d[1], 3)}  DZ ${fmtN(d[2], 3)} mm<br>RX ${d[3].toExponential(2)}  RY ${d[4].toExponential(2)}  RZ ${d[5].toExponential(2)} rad`; }
-    if (stat && stat.reactions[ud.node]) { const R = stat.reactions[ud.node];
-      s += `<br>反力 FX ${fmtN(R[0] / 1e3, 2)}  FY ${fmtN(R[1] / 1e3, 2)}  FZ ${fmtN(R[2] / 1e3, 2)} kN`; }
+    const k = ud.node; let s = `<b>節点 ${k}</b><br>座標 (${model.nodes[k].map(x => fmt(cL(x), U().L === "m" ? 3 : 0)).join(", ")}) ${uL()}`;
+    if (model.supports[k]) s += `<br>支点 ${model.supports[k].map(f => f ? 1 : 0).join("")}`;
+    if (stat) { const d = stat.disp[k];
+      s += `<table class="gx"><tr><th>DX</th><th>DY</th><th>DZ</th></tr><tr><td>${fmt(cL(d[0]), dL())}</td><td>${fmt(cL(d[1]), dL())}</td><td>${fmt(cL(d[2]), dL())}</td></tr>`
+        + `<tr><th>RX</th><th>RY</th><th>RZ</th></tr><tr><td>${d[3].toExponential(3)}</td><td>${d[4].toExponential(3)}</td><td>${d[5].toExponential(3)}</td></tr></table><div class="muted">変位 ${uL()}、回転 rad</div>`;
+      if (stat.reactions[k]) { const R = stat.reactions[k]; s += `反力 FX ${fmt(cF(R[0]), dF())}  FY ${fmt(cF(R[1]), dF())}  FZ ${fmt(cF(R[2]), dF())} ${uF()}`; } }
     $("pick").innerHTML = s;
-  } else if (ud.elem) {
-    const e = ud.elem; let s = `<b>要素 ${e.id}</b> ${e.type}  ${e.n1}→${e.n2}<br>断面 ${e.sec}: ${e.secName}`;
+  } else {
+    const e = ud.elem; const sec = model.sections && model.sections[e.sec];
+    let s = `<b>要素 ${e.id}</b>（${e.type}）<br>節点 ${e.n1} → ${e.n2}<br>断面 ${e.sec}: ${e.secName}`;
+    if (sec) s += `<br>A ${fmt(sec.A, 1)} mm²　Iy ${sec.Iy.toExponential(3)}　Iz ${sec.Iz.toExponential(3)} mm⁴`;
+    if (e.pin && (e.pin[0] || e.pin[1])) s += `<br>端部ピン: ${e.pin[0] ? "i端 " : ""}${e.pin[1] ? "j端" : ""}`;
     const d = stat && stat.diagrams && stat.diagrams[e.id];
-    if (d) {
-      const n = d.x.length - 1, k6 = v => fmtN(v * 1e-6, 2), k3 = v => fmtN(v * 1e-3, 2);
-      const mx = a => a.reduce((m, v) => Math.abs(v) > Math.abs(m) ? v : m, 0);
-      s += `<table><tr><th></th><th>N</th><th>Qy</th><th>Qz</th><th>My</th><th>Mz</th></tr>`
-        + `<tr><td>i端</td><td>${k3(d.N[0])}</td><td>${k3(d.Qy[0])}</td><td>${k3(d.Qz[0])}</td><td>${k6(d.My[0])}</td><td>${k6(d.Mz[0])}</td></tr>`
-        + `<tr><td>j端</td><td>${k3(d.N[n])}</td><td>${k3(d.Qy[n])}</td><td>${k3(d.Qz[n])}</td><td>${k6(d.My[n])}</td><td>${k6(d.Mz[n])}</td></tr>`
-        + `<tr><td>最大</td><td>${k3(mx(d.N))}</td><td>${k3(mx(d.Qy))}</td><td>${k3(mx(d.Qz))}</td><td>${k6(mx(d.My))}</td><td>${k6(mx(d.Mz))}</td></tr></table>`
-        + `<div class="muted">N・Q kN、M kN·m</div>`;
-      s += d.has_stress ? `σ最大 ${fmtN(Math.max(...d.sigma), 1)}  τ最大 ${fmtN(Math.max(...d.tau), 2)} N/mm²` : "（断面係数未設定）";
-    }
+    if (d) { const n = d.x.length - 1; const mx = a => a.reduce((m, v) => Math.abs(v) > Math.abs(m) ? v : m, 0);
+      const row = (nm, i) => `<tr><td class="l">${nm}</td><td>${fmt(cF(d.N[i]), 2)}</td><td>${fmt(cF(d.Qz[i]), 2)}</td><td>${fmt(cM(d.My[i]), 2)}</td><td>${fmt(cM(d.Mz[i]), 2)}</td></tr>`;
+      s += `<table class="gx"><tr><th></th><th>軸力</th><th>せん断-z</th><th>曲げ-y</th><th>曲げ-z</th></tr>${row("I", 0)}${row("J", n)}`
+        + `<tr><td class="l">最大</td><td>${fmt(cF(mx(d.N)), 2)}</td><td>${fmt(cF(mx(d.Qz)), 2)}</td><td>${fmt(cM(mx(d.My)), 2)}</td><td>${fmt(cM(mx(d.Mz)), 2)}</td></tr></table>`
+        + `<div class="muted">力 ${uF()}、モーメント ${uM()}</div>`;
+      if (d.has_stress) s += `σmax ${fmt(Math.max(...d.sigma), 1)} N/mm²`; }
     $("pick").innerHTML = s;
   }
 }
@@ -371,86 +459,179 @@ function animate() {
   controls.update(); renderer.render(scene, camera); placeOverlay();
 }
 
-// ---- 数値表（Gen NX の結果表と同じ並び） ----
-let resTab = "disp";
-function renderResults() {
-  const body = $("resBody");
-  if (!stat && !modal) { body.innerHTML = "<div class='muted'>解析するとここに数値が出ます。</div>"; return; }
+// ---------------- ツリーメニュー ----------------
+function buildTree() {
+  const t = $("tree"); t.innerHTML = "";
+  const add = (lv, text, cnt, act, isFolder) => { const d = document.createElement("div"); d.className = "tnode"; d.style.setProperty("--lv", lv);
+    d.innerHTML = `<span class="tw">${isFolder ? "▼" : ""}</span>${text}${cnt !== undefined && cnt !== null ? `<span class="cnt">(${cnt})</span>` : ""}`;
+    if (act) d.onclick = () => { document.querySelectorAll(".tnode.sel").forEach(x => x.classList.remove("sel")); d.classList.add("sel"); act(); };
+    t.appendChild(d); };
+  const L = model.loads || { cases: {}, combos: {} };
+  add(0, "構造解析", null, null, true);
+  add(1, "基本情報", null, null, true);
+  add(2, "単位系: N, mm（表示 " + uF() + ", " + uL() + "）");
+  add(1, "モデリング", null, null, true);
+  add(2, "節点", Object.keys(model.nodes).length, () => { $("chkNodeIds").checked = !$("chkNodeIds").checked; buildOverlay(); });
+  add(2, "要素", model.elements.length, () => { $("chkElemIds").checked = !$("chkElemIds").checked; buildOverlay(); });
+  add(2, "断面", Object.keys(model.sections || {}).length, null, true);
+  for (const [k, s] of Object.entries(model.sections || {})) add(3, `${k}: ${s.name}`);
+  add(1, "境界条件", null, null, true);
+  add(2, "支点", Object.keys(model.supports).length);
+  add(2, "端部解放", model.elements.filter(e => e.pin && (e.pin[0] || e.pin[1])).length);
+  add(1, "静的荷重", null, null, true);
+  add(2, "荷重ケース", Object.keys(L.cases).length, null, true);
+  for (const [c, d] of Object.entries(L.cases)) {
+    const n = d.nodal.length + d.beam.length + (d.selfweight ? 1 : 0);
+    add(3, `${c}${d.selfweight ? "（自重）" : ""}`, n, () => selectLc(c));
+  }
+  add(2, "荷重組合せ", Object.keys(L.combos).length, null, true);
+  for (const c of Object.keys(L.combos)) add(3, c, null, () => selectLc(c));
+  add(1, "結果", null, null, true);
+  add(2, "変位", null, () => showTab("disp")); add(2, "反力", null, () => showTab("react"));
+  add(2, "梁要素の断面力", null, () => showTab("force")); add(2, "固有値", null, () => showTab("modes"));
+}
+function selectLc(c) { $("lcSelect").value = c; drawLoads(); buildOverlay(); badge(); showTab("loads"); }
+
+// ---------------- 下部の表（Gen NX の結果表と同じ並び） ----------------
+let tab = "msg";
+function showTab(t) {
+  tab = t; document.querySelectorAll("#btabs .btab").forEach(b => b.classList.toggle("sel", b.dataset.t === t));
+  $("msg").classList.toggle("hidden", t !== "msg"); $("resBody").classList.toggle("hidden", t === "msg"); renderTable();
+}
+function tbl(head, rows, note) {
+  return `<table class="gx"><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.join("")}</table>${note ? `<div class="note">${note}</div>` : ""}`;
+}
+function renderTable() {
+  const b = $("resBody"); if (tab === "msg" || !model) return;
   const lc = stat ? stat.lc : "";
-  if (resTab === "disp" && stat) {
-    let h = "<table><tr><th>節点</th><th>荷重</th><th>DX (mm)</th><th>DY (mm)</th><th>DZ (mm)</th><th>RX (rad)</th><th>RY (rad)</th><th>RZ (rad)</th></tr>";
-    for (const n in stat.disp) { const d = stat.disp[n];
-      h += `<tr><td>${n}</td><td>${lc}</td>` + d.map((v, i) => `<td>${i < 3 ? fmtN(v, 4) : v.toExponential(3)}</td>`).join("") + "</tr>"; }
-    body.innerHTML = h + "</table>";
-  } else if (resTab === "react" && stat) {
-    let h = "<table><tr><th>節点</th><th>荷重</th><th>FX (kN)</th><th>FY (kN)</th><th>FZ (kN)</th><th>MX (kN·m)</th><th>MY (kN·m)</th><th>MZ (kN·m)</th></tr>";
-    const sum = [0, 0, 0];
-    for (const n in stat.reactions) { const d = stat.reactions[n]; for (let i = 0; i < 3; i++) sum[i] += d[i];
-      h += `<tr><td>${n}</td><td>${lc}</td>` + d.map((v, i) => `<td>${fmtN(i < 3 ? v / 1e3 : v / 1e6, 3)}</td>`).join("") + "</tr>"; }
-    h += `<tr><th>合計</th><td></td>` + sum.map(v => `<th>${fmtN(v / 1e3, 3)}</th>`).join("") + "<td></td><td></td><td></td></tr>";
-    body.innerHTML = h + "</table>";
-  } else if (resTab === "force" && stat) {
-    let h = "<table><tr><th>要素</th><th>荷重</th><th>位置</th><th>軸力 N (kN)</th><th>せん断 Qy (kN)</th><th>せん断 Qz (kN)</th><th>ねじり T (kN·m)</th><th>曲げ My (kN·m)</th><th>曲げ Mz (kN·m)</th><th>σmax (N/mm²)</th></tr>";
-    let rows = 0;
+  if (tab === "loads") { b.innerHTML = loadTable(); return; }
+  if (tab === "modes") { if (!modal) { b.innerHTML = "<div class='note'>固有値解析をすると出ます。</div>"; return; }
+    b.innerHTML = tbl(["モード", "周期 (sec)", "振動数 (Hz)", "有効質量比 X (%)", "Y (%)", "Z (%)"],
+      modal.modes.map(m => `<tr><td>${m.mode}</td><td>${fmt(m.T, 4)}</td><td>${fmt(m.f, 4)}</td><td>${fmt(m.massX * 100, 2)}</td><td>${fmt(m.massY * 100, 2)}</td><td>${fmt(m.massZ * 100, 2)}</td></tr>`)); return; }
+  if (tab === "cmp") { b.innerHTML = cmpTable(); return; }
+  if (!stat) { b.innerHTML = "<div class='note'>解析するとここに数値が出ます。</div>"; return; }
+  if (tab === "disp") {
+    b.innerHTML = tbl(["節点", "荷重", `DX (${uL()})`, `DY (${uL()})`, `DZ (${uL()})`, "RX ([rad])", "RY ([rad])", "RZ ([rad])"],
+      Object.keys(stat.disp).map(n => { const d = stat.disp[n]; return `<tr><td>${n}</td><td class="l">${lc}</td>${[0, 1, 2].map(i => `<td>${fmt(cL(d[i]), dL() + 2)}</td>`).join("")}${[3, 4, 5].map(i => `<td>${d[i].toExponential(6)}</td>`).join("")}</tr>`; }));
+  } else if (tab === "react") {
+    const sum = [0, 0, 0, 0, 0, 0];
+    const rows = Object.keys(stat.reactions).map(n => { const d = stat.reactions[n]; d.forEach((v, i) => sum[i] += v);
+      return `<tr><td>${n}</td><td class="l">${lc}</td>${d.map((v, i) => `<td>${fmt(i < 3 ? cF(v) : cM(v), dF() + 1)}</td>`).join("")}</tr>`; });
+    rows.push(`<tr class="sum"><td>合計</td><td class="l">${lc}</td>${sum.map((v, i) => `<td>${i < 3 ? fmt(cF(v), dF() + 1) : ""}</td>`).join("")}</tr>`);
+    b.innerHTML = tbl(["節点", "荷重", `FX (${uF()})`, `FY (${uF()})`, `FZ (${uF()})`, `MX (${uM()})`, `MY (${uM()})`, `MZ (${uM()})`], rows);
+  } else if (tab === "force") {
+    const rows = []; let k = 0;
     for (const eid in stat.diagrams) { const d = stat.diagrams[eid]; const n = d.x.length - 1;
-      for (const [nm, i] of [["I", 0], ["J", n]]) {
-        h += `<tr><td>${eid}</td><td>${lc}</td><td>${nm}</td><td>${fmtN(d.N[i] / 1e3, 3)}</td><td>${fmtN(d.Qy[i] / 1e3, 3)}</td><td>${fmtN(d.Qz[i] / 1e3, 3)}</td>`
-          + `<td>${fmtN(d.T[i] / 1e6, 3)}</td><td>${fmtN(d.My[i] / 1e6, 3)}</td><td>${fmtN(d.Mz[i] / 1e6, 3)}</td><td>${d.has_stress ? fmtN(d.sigma[i], 1) : "—"}</td></tr>`;
-      }
-      if (++rows >= 3000) { h += "<tr><td colspan=10>（先頭 3000 要素まで）</td></tr>"; break; }
-    }
-    body.innerHTML = h + "</table><div class='muted'>符号: N 引張+、My 下端(局所-z)引張+、Mz 局所-y側引張+、Qz=dMy/dx、Qy=dMz/dx。Gen NX の表との符号一致は未照合。</div>";
-  } else if (modal) {
-    let h = "<table><tr><th>モード</th><th>周期 T (s)</th><th>振動数 (Hz)</th><th>有効質量比 X</th><th>Y</th><th>Z</th></tr>";
-    modal.modes.forEach(m => h += `<tr><td>${m.mode}</td><td>${fmtN(m.T, 4)}</td><td>${fmtN(m.f, 3)}</td><td>${fmtN(m.massX * 100, 1)}%</td><td>${fmtN(m.massY * 100, 1)}%</td><td>${fmtN(m.massZ * 100, 1)}%</td></tr>`);
-    body.innerHTML = h + "</table>";
-  } else body.innerHTML = "<div class='muted'>この表は静的解析後に出ます。</div>";
+      const parts = [["I[" + elemNode(eid, 0) + "]", 0], ["1/4", qi(d, 0.25)], ["2/4", qi(d, 0.5)], ["3/4", qi(d, 0.75)], ["J[" + elemNode(eid, 1) + "]", n]];
+      for (const [nm, i] of parts) rows.push(`<tr><td>${eid}</td><td class="l">${lc}</td><td class="l">${nm}</td><td>${fmt(cF(d.N[i]), dF())}</td><td>${fmt(cF(d.Qy[i]), dF())}</td><td>${fmt(cF(d.Qz[i]), dF())}</td><td>${fmt(cM(d.T[i]), dF())}</td><td>${fmt(cM(d.My[i]), dF())}</td><td>${fmt(cM(d.Mz[i]), dF())}</td></tr>`);
+      if (++k >= 2000) break; }
+    b.innerHTML = tbl(["要素", "荷重", "位置", `軸力 (${uF()})`, `せん断力-y (${uF()})`, `せん断力-z (${uF()})`, `ねじり (${uM()})`, `モーメント-y (${uM()})`, `モーメント-z (${uM()})`], rows,
+      "符号: 軸力 引張+、モーメント-y + で局所 -z 側（梁の下端）引張、せん断力-z = d(モーメント-y)/dx。Gen NX との符号の一致は「Gen NX 比較」で確認。");
+  }
+}
+function elemNode(eid, j) { const e = model.elements.find(x => String(x.id) === String(eid)); return e ? (j ? e.n2 : e.n1) : ""; }
+function qi(d, s) { let best = 0; d.x.forEach((x, i) => { if (Math.abs(x - s * d.L) < Math.abs(d.x[best] - s * d.L)) best = i; }); return best; }
+
+function loadTable() {
+  if (!model.loads) return "<div class='note'>荷重データがありません。</div>";
+  let h = "<div class='note'><b>荷重ケースごとの荷重合計</b>（全体座標、自重を含む）</div>";
+  h += tbl(["荷重ケース", `FX (${uF()})`, `FY (${uF()})`, `FZ (${uF()})`, "節点荷重", "梁荷重", "自重"],
+    Object.entries(model.loads.cases).map(([c, d]) => `<tr><td class="l">${c}</td>${d.total.map(v => `<td>${fmt(cF(v), dF())}</td>`).join("")}<td>${d.nodal.length}</td><td>${d.beam.length}</td><td>${d.selfweight ? `(${d.selfweight.join(", ")})　${fmt(cF(d.selfweight_total[2]), dF())} ${uF()}` : "—"}</td></tr>`));
+  const lc = $("lcSelect").value;
+  for (const [c, fac] of loadTerms(lc)) { const d = model.loads.cases[c]; if (!d) continue;
+    h += `<div class='note'><b>節点荷重 ${c}</b>${fac !== 1 ? ` ×${fac}` : ""}</div>`;
+    h += d.nodal.length ? tbl(["節点", "荷重", `FX (${uF()})`, `FY (${uF()})`, `FZ (${uF()})`, `MX (${uM()})`, `MY (${uM()})`, `MZ (${uM()})`],
+      d.nodal.map(n => `<tr><td>${n[0]}</td><td class="l">${c}</td>${n.slice(1).map((v, i) => `<td>${fmt(i < 3 ? cF(v) : cM(v), dF())}</td>`).join("")}</tr>`)) : "<div class='note'>なし</div>";
+    h += `<div class='note'><b>梁要素荷重 ${c}</b></div>`;
+    h += d.beam.length ? tbl(["要素", "荷重", "種類", "方向", "投影", "位置 x1", "位置 x2", "値 1", "値 2"],
+      d.beam.map(b => { const typ = { UNIFORM: "等分布", LINEAR: "分布（部分・台形）", POINT: "集中" }[b.type];
+        const dl = { global_x: "GX", global_y: "GY", global_z: "GZ", local_x: "LX", local_y: "LY", local_z: "LZ" }[b.dir.toLowerCase()];
+        const un = b.type === "POINT" ? uF() : uW(); const cv = b.type === "POINT" ? cF : cW;
+        return `<tr><td>${b.elem}</td><td class="l">${c}</td><td class="l">${typ}</td><td class="l">${dl}</td><td class="l">${b.proj ? "あり" : "なし"}</td>`
+          + `<td>${b.type === "UNIFORM" ? "全長" : fmt(cL(b.a), U().L === "m" ? 3 : 0)}</td><td>${b.type === "LINEAR" ? fmt(cL(b.b === null ? NaN : b.b), U().L === "m" ? 3 : 0) : ""}</td>`
+          + `<td>${fmtS(cv(b.w), 3)} ${un}</td><td>${b.type === "LINEAR" ? fmtS(cv(b.w2), 3) + " " + un : ""}</td></tr>`; })) : "<div class='note'>なし</div>"; }
+  return h;
 }
 
+// ---------------- Gen NX 比較 ----------------
+function cmpTable() {
+  if (!gx) return "<div class='note'>「Gen NX連携」→「Gen NX の結果と比較」で、Gen NX の結果表と自作の結果を並べます。</div>";
+  const rel = (a, b) => { const d = Math.abs(a - b), s = Math.max(Math.abs(a), Math.abs(b)); return s < 1e-6 ? 0 : d / s; };
+  const cell = (a, b, cv, dg) => { const r = rel(a, b); const big = r > 0.005 && Math.abs(a - b) > 1e-6; return `<td>${fmt(cv(a), dg)}</td><td>${fmt(cv(b), dg)}</td><td class="${big ? "bad" : "good"}">${fmt(r * 100, 2)}%</td>`; };
+  let h = `<div class='note'><b>荷重 ${gx.lc}</b>　左: 自作　中: Gen NX　右: 差（0.5% 超は赤）</div>`;
+  h += tbl(["節点", "DZ 自作", "DZ Gen NX", "差", "DX 自作", "DX Gen NX", "差"],
+    Object.keys(gx.disp).map(n => { const a = stat.disp[n] || [NaN, NaN, NaN], b = gx.disp[n];
+      return `<tr><td>${n}</td>${cell(a[2], b[2], cL, dL())}${cell(a[0], b[0], cL, dL())}</tr>`; }));
+  h += "<br>" + tbl(["節点", "FZ 自作", "FZ Gen NX", "差", "MY 自作", "MY Gen NX", "差"],
+    Object.keys(gx.reactions).map(n => { const a = stat.reactions[n] || [NaN, NaN, NaN, NaN, NaN, NaN], b = gx.reactions[n];
+      return `<tr><td>${n}</td>${cell(a[2], b[2], cF, dF())}${cell(a[4], b[4], cM, dF())}</tr>`; }));
+  const rows = [];
+  // Gen NX の出力位置（I, 1/4, 2/4, 3/4, J）に対応する自作の点。集中荷重の位置と重なるときは直後（J 側）の値
+  const at = (d, q) => { const L = d.x[d.x.length - 1]; let k = -1;
+    d.x.forEach((v, j) => { if (Math.abs(v - q * L) <= 1e-6 * Math.max(L, 1)) k = j; });
+    return q === 0 ? 0 : k; };
+  let worst = 0;
+  for (const eid in gx.beam) { const d = stat.diagrams[eid]; if (!d) continue;
+    for (const [nm, q] of [["I", 0], ["1/4", 0.25], ["2/4", 0.5], ["3/4", 0.75], ["J", 1]]) {
+      const g = gx.beam[eid][nm]; const i = at(d, q); if (!g || i < 0) continue;
+      const a = [d.N[i], d.Qy[i], d.Qz[i], d.T[i], d.My[i], d.Mz[i]];
+      [0, 2, 4, 5].forEach(c => { if (Math.abs(a[c] - g[c]) > 1e-6) worst = Math.max(worst, rel(a[c], g[c])); });
+      rows.push(`<tr><td>${eid}</td><td class="l">${nm}</td>${cell(a[0], g[0], cF, dF())}${cell(a[2], g[2], cF, dF())}${cell(a[4], g[4], cM, dF())}${cell(a[5], g[5], cM, dF())}</tr>`); } }
+  h += "<br>" + tbl(["要素", "位置", "軸力 自作", "Gen NX", "差", "せん断-z 自作", "Gen NX", "差", "曲げ-y 自作", "Gen NX", "差", "曲げ-z 自作", "Gen NX", "差"], rows);
+  h = h.replace("</div>", `　梁断面力の最大差 <b class="${worst > 0.005 ? "bad" : "good"}">${fmt(worst * 100, 3)}%</b></div>`);
+  return h;
+}
+
+// ---------------- UI ----------------
 function bindUI() {
+  document.querySelectorAll(".mtab").forEach(t => t.onclick = () => {
+    document.querySelectorAll(".mtab").forEach(x => x.classList.toggle("sel", x === t));
+    document.querySelectorAll(".rpanel").forEach(p => p.classList.toggle("show", p.dataset.r === t.dataset.r)); });
+  document.querySelectorAll("#btabs .btab").forEach(b => b.onclick = () => showTab(b.dataset.t));
+  $("bToggle").onclick = () => { $("bottom").classList.toggle("big"); $("bToggle").textContent = $("bottom").classList.contains("big") ? "▼" : "▲"; setTimeout(onResize, 50); };
   $("btnDemo").onclick = () => loadModel("/api/demo", { name: $("demoSelect").value });
   $("fileSelect").onchange = () => { $("mgtPath").value = $("fileSelect").value; };
   $("btnOpen").onclick = () => { const p = $("mgtPath").value.trim(); if (p) loadModel("/api/open", { path: p }); };
-  $("btnTable").onclick = () => { $("results").classList.toggle("hidden"); renderResults(); };
-  $("resClose").onclick = () => $("results").classList.add("hidden");
-  document.querySelectorAll("#resTabs .tab").forEach(t => t.onclick = () => {
-    resTab = t.dataset.t; document.querySelectorAll("#resTabs .tab").forEach(x => x.classList.toggle("sel", x === t)); renderResults();
-  });
-  $("btnSolve").onclick = async () => {
-    $("solveInfo").textContent = "解析中…";
-    try {
-      stat = await post("/api/solve", { lc: $("lcSelect").value }); modal = null;
-      const sumZ = Object.values(stat.reactions).reduce((s, r) => s + r[2], 0);
-      $("solveInfo").textContent = `解析完了: ${stat.lc}　反力合計 FZ = ${fmtN(sumZ / 1e3, 3)} kN`;
-      drawAll(); renderResults();
-    } catch (e) { $("solveInfo").textContent = ""; alert("解析失敗: " + e.message); }
-  };
+  document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => setView(b.dataset.v));
+  $("btnSolve").onclick = solveNow;
   $("btnModal").onclick = async () => {
+    status("固有値解析中…");
     try { modal = await post("/api/modal", { num: parseInt($("numModes").value) }); stat = null; curMode = 0;
-      renderModes(); drawAll(); renderResults(); }
-    catch (e) { alert("固有値解析失敗: " + e.message); }
+      const sel = $("modeSelect"); sel.innerHTML = ""; modal.modes.forEach(m => addOpt(sel, m.mode - 1, `${m.mode}次 T=${m.T.toFixed(3)}s`));
+      msg(`固有値解析 完了（${modal.modes.length} モード、1次 T=${modal.modes[0].T.toFixed(4)} s）`, "ok"); drawAll(); showTab("modes"); status("固有値解析 完了"); }
+    catch (e) { msg("固有値解析失敗: " + e.message, "e"); status("失敗"); }
   };
-  $("modeSelect").onchange = () => { curMode = parseInt($("modeSelect").value); highlightMode(); drawDeformed(); };
+  $("modeSelect").onchange = () => { curMode = parseInt($("modeSelect").value); drawDeformed(); };
+  $("btnTable").onclick = () => showTab("disp");
+  $("btnLoadTable").onclick = () => showTab("loads");
+  $("lcSelect").onchange = () => { drawLoads(); buildOverlay(); badge(); if (tab === "loads") renderTable(); };
   $("scale").oninput = () => { $("scaleVal").textContent = $("scale").value; drawDeformed(); buildOverlay(); };
   $("diagScale").oninput = () => { $("diagScaleVal").textContent = $("diagScale").value; drawDiagram(); buildOverlay(); };
-  $("diagComp").onchange = () => { drawDiagram(); buildOverlay(); };
-  ["chkDeformed"].forEach(id => $(id).onchange = () => drawAll());
-  $("chkReactions").onchange = () => drawReactions();
-  ["dispComp", "chkReactVal", "chkDiagVal", "labelMax"].forEach(id => $(id).onchange = () => buildOverlay());
-  $("chkNodeIds").onchange = () => drawModel();
+  $("diagComp").onchange = () => { drawDiagram(); updateLegend(); buildOverlay(); };
+  $("dispComp").onchange = () => { drawDeformed(); updateLegend(); buildOverlay(); };
+  ["chkDeformed", "chkForce", "chkReactions", "chkLoads"].forEach(id => $(id).onchange = () => drawAll());
+  ["chkDispVal", "chkDiagVal", "chkLoadVal", "labelMax", "chkNodeIds", "chkElemIds"].forEach(id => $(id).onchange = () => buildOverlay());
+  ["unitF", "unitL"].forEach(id => $(id).onchange = () => { updateLegend(); buildOverlay(); badge(); renderTable(); buildTree(); });
+  $("btnGxRead").onclick = () => { msg("Gen NX からモデルを読込中…"); loadModel("/api/gennx/read", {}); };
+  $("btnGxPush").onclick = async () => {
+    if (!confirm("いま表示しているモデルを Gen NX へ送ります。Gen NX が空のモデル（新規）のときだけ書き込みます。よろしいですか？")) return;
+    try { const r = await post("/api/gennx/push", {}); msg(r.message, "ok"); } catch (e) { msg("Gen NX へ送れません: " + e.message, "e"); }
+  };
+  $("btnGxCompare").onclick = async () => {
+    const lc = $("lcSelect").value; status("Gen NX の結果を取得中…");
+    try { if (!stat || stat.lc !== lc) await solveNow();
+      const r = await post("/api/gennx/results", { lc }); gx = Object.assign({ lc }, r);
+      msg(`Gen NX の結果を取得（${lc}）`, "ok"); showTab("cmp"); status("比較 完了"); }
+    catch (e) { msg("Gen NX の結果を取得できません: " + e.message, "e"); status("失敗"); }
+  };
 }
-
-function renderModes() {
-  const sel = $("modeSelect"); sel.innerHTML = "";
-  modal.modes.forEach(m => addOpt(sel, m.mode - 1, `${m.mode}次  T=${m.T.toFixed(3)}s`));
-  let html = "<tr><th>次</th><th>T[s]</th><th>有効質量X</th><th>Y</th></tr>";
-  modal.modes.forEach(m => { html += `<tr data-m="${m.mode - 1}"><td>${m.mode}</td><td>${m.T.toFixed(3)}</td><td>${(m.massX * 100).toFixed(0)}%</td><td>${(m.massY * 100).toFixed(0)}%</td></tr>`; });
-  $("modeTable").innerHTML = html;
-  $("modeTable").querySelectorAll("tr[data-m]").forEach(tr => tr.onclick = () => { curMode = parseInt(tr.dataset.m); $("modeSelect").value = curMode; highlightMode(); drawDeformed(); });
-  highlightMode();
-}
-function highlightMode() {
-  $("modeTable").querySelectorAll("tr[data-m]").forEach(tr => tr.classList.toggle("sel", parseInt(tr.dataset.m) === curMode));
+async function solveNow() {
+  status("解析中…");
+  try { stat = await post("/api/solve", { lc: $("lcSelect").value }); modal = null;
+    const sz = Object.values(stat.reactions).reduce((s, r) => s + r[2], 0);
+    msg(`線形静的解析 完了: ${stat.lc}　反力合計 FZ = ${fmt(cF(sz), dF())} ${uF()}`, "ok");
+    drawAll(); renderTable(); status("解析 完了"); }
+  catch (e) { msg("解析失敗: " + e.message, "e"); status("解析失敗"); }
 }
 
 init();
