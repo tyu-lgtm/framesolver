@@ -53,8 +53,8 @@ close(p.A, A_exact, msg="H形 A（フィレット無し厳密）")
 close(p.Iy, Iy_exact, msg="H形 強軸 Iy（厳密）")
 close(p.Iz, Iz_exact, msg="H形 弱軸 Iz（厳密）")
 close(p.Iy, 7210e4, rel=0.05, msg="H形 強軸 カタログ7210cm^4の±5%内")
-J_exact = (2 * B * tf ** 3 + (H - 2 * tf) * tw ** 3) / 3
-close(p.J, J_exact, msg="H形 J=Σl t^3/3（開断面）")
+J_gennx = (2 * B * tf ** 3 + (H - tf) * tw ** 3) / 3      # Gen NX の式（ウェブ長 H - tf）
+close(p.J, J_gennx, msg="H形 J=(2B tf³+(H-tf)tw³)/3（Gen NX と同じ）")
 
 # 5. 角形鋼管 100x100x3.2（カタログ A=12.13cm^2, I=187cm^4、隅R無視で近似）
 p = sp.box(100, 100, 3.2)
@@ -67,9 +67,8 @@ close(p.Iy, p.Iz, msg="角形 正方形は Iy=Iz")
 p = sp.lip_channel(100, 50, 20, 3.2)
 # 薄肉中心線の板面積合計で A を手計算
 t = 3.2
-segs = [100, 50 - t, 50 - t, 20 - t / 2, 20 - t / 2]
-A_thin = sum(segs) * t
-close(p.A, A_thin, msg="リップ溝形 A（薄肉中心線）")
+A_gennx = t * (100 + 2 * 50 + 2 * 20) - 8 * t * t + math.pi * t * t   # 角は内径 0・外径 t の 1/4 円（Gen NX）
+close(p.A, A_gennx, msg="リップ溝形 A（角を 1/4 円、Gen NX と同じ）")
 close(p.Iy, p.Iy, msg="リップ溝形 Iy>0 計算成功")
 assert p.Iy > 0 and p.Iz > 0 and p.J > 0, "リップ溝形の諸元が正"
 ok += 1

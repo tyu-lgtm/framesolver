@@ -69,14 +69,15 @@ function bindSelection() {
   const view = $("view");
   view.addEventListener("pointerdown", ev => {
     downPos = [ev.clientX, ev.clientY];
-    if (ev.shiftKey && ev.button === 0) {
-      controls.enabled = false; rectStart = [ev.clientX, ev.clientY]; rectRemove = ev.ctrlKey;
-      ev.preventDefault(); ev.stopPropagation();
+    if (ev.button === 0 && !controls.mode && !pickMode && (selMode === "single" || selMode === "window" || selMode === "window-")) {
+      rectStart = [ev.clientX, ev.clientY]; rectRemove = ev.ctrlKey || selMode === "window-";
     }
   }, true);
   window.addEventListener("pointermove", ev => {
     if (!rectStart) return;
+    if (Math.hypot(ev.clientX - rectStart[0], ev.clientY - rectStart[1]) < 5 && $("selRect").classList.contains("hidden")) return;
     const r = view.getBoundingClientRect(); const b = $("selRect");
+    b.classList.toggle("cross", ev.clientX < rectStart[0]);
     const x1 = Math.min(rectStart[0], ev.clientX) - r.left, y1 = Math.min(rectStart[1], ev.clientY) - r.top;
     b.style.left = x1 + "px"; b.style.top = y1 + "px";
     b.style.width = Math.abs(ev.clientX - rectStart[0]) + "px"; b.style.height = Math.abs(ev.clientY - rectStart[1]) + "px";
@@ -87,14 +88,19 @@ function bindSelection() {
     const r = view.getBoundingClientRect();
     const xa = Math.min(rectStart[0], ev.clientX) - r.left, xb = Math.max(rectStart[0], ev.clientX) - r.left;
     const ya = Math.min(rectStart[1], ev.clientY) - r.top, yb = Math.max(rectStart[1], ev.clientY) - r.top;
-    rectStart = null; $("selRect").classList.add("hidden"); controls.enabled = true;
-    if (xb - xa < 3 && yb - ya < 3) return;
-    const w = view.clientWidth, h = view.clientHeight; const inside = {};
+    const crossing = ev.clientX < rectStart[0];        // Gen NX: 右から左へ = 境界と交差する要素も選択
+    const shown = !$("selRect").classList.contains("hidden");
+    rectStart = null; $("selRect").classList.add("hidden");
+    if (!shown || (xb - xa < 3 && yb - ya < 3)) return;
+    const w = view.clientWidth, h = view.clientHeight; const inside = {}, scr = {};
     for (const k in model.nodes) { const q = nodeP(k).project(camera);
-      const sx = (q.x + 1) / 2 * w, sy = (1 - q.y) / 2 * h; inside[k] = sx >= xa && sx <= xb && sy >= ya && sy <= yb && q.z < 1; }
+      const sx = (q.x + 1) / 2 * w, sy = (1 - q.y) / 2 * h; scr[k] = [sx, sy]; inside[k] = sx >= xa && sx <= xb && sy >= ya && sy <= yb && q.z < 1; }
     pushSel(); const op = rectRemove ? "delete" : "add";
     for (const k in inside) if (inside[k]) sel.nodes[op](+k);
-    for (const e of model.elements) if (inside[e.n1] && inside[e.n2]) sel.elems[op](e.id);
+    const box = [[xa, ya], [xb, ya], [xb, yb], [xa, yb]];
+    for (const e of model.elements) {
+      if (inside[e.n1] && inside[e.n2]) sel.elems[op](e.id);
+      else if (crossing && (inside[e.n1] || inside[e.n2] || polyHitsSeg(box, scr[e.n1], scr[e.n2], true))) sel.elems[op](e.id); }
     downPos = [ev.clientX + 99, ev.clientY + 99];          // 直後の click を選択に使わない
     selChanged();
   });
@@ -983,3 +989,226 @@ window.addEventListener("load", () => {
   $("btnSelInv") && ($("btnSelInv").onclick = invertSel);
   $("btnSelPrev") && ($("btnSelPrev").onclick = prevSel);
 });
+
+// =====================================================================
+// Gen NX と同じ画面操作（アイコン・ドロップダウン・動的表示・選択モード・右クリック・ステータスバー・ショートカット）
+// アイコンは自作の線画（MIDAS の画像は使わない）
+// =====================================================================
+const IC = {
+  node: '<circle cx="12" cy="12" r="4" fill="currentColor"/>', elem: '<path d="M4 18 20 6" stroke-width="2.5"/><circle cx="4" cy="18" r="2.5" fill="currentColor"/><circle cx="20" cy="6" r="2.5" fill="currentColor"/>',
+  copy: '<rect x="3" y="7" width="10" height="10"/><rect x="11" y="3" width="10" height="10" stroke-dasharray="2 2"/>', extrude: '<circle cx="6" cy="18" r="2.5" fill="currentColor"/><path d="M6 18 18 6"/><path d="M13 6h5v5"/>',
+  divide: '<path d="M3 12h18"/><path d="M9 8v8M15 8v8"/>', merge: '<path d="M3 8h7l4 4h7M3 16h7l4-4"/>', del: '<path d="M5 5l14 14M19 5 5 19" stroke-width="2.5"/>',
+  rotate: '<path d="M18 12a6 6 0 1 1-2-4.5"/><path d="M17 3v5h-5"/>', mirror: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 12l5 5zM15 7l5 5-5 5z"/>',
+  renum: '<text x="3" y="17" font-size="11" fill="currentColor" stroke="none">123</text>', table: '<rect x="3" y="4" width="18" height="16"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/>',
+  intersect: '<path d="M4 4l16 16M20 4 4 20"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/>', modify: '<path d="M4 20l4-1 11-11-3-3L5 16z"/>',
+  axes: '<path d="M5 19V5M5 19h14M5 19l9-6"/>', mat: '<path d="M4 8l8-4 8 4-8 4z"/><path d="M4 8v8l8 4 8-4V8"/>', sec: '<path d="M5 4h14M5 20h14M12 4v16" stroke-width="3"/>',
+  support: '<path d="M12 5 5 17h14z"/><path d="M4 20h16"/>', spring: '<path d="M12 3v3l-5 2 10 3-10 3 10 3-5 2v2"/>', link: '<path d="M4 16 12 8l8 8" stroke-dasharray="3 2"/><rect x="9" y="5" width="6" height="6"/>',
+  release: '<path d="M3 12h7M14 12h7"/><circle cx="12" cy="12" r="3"/>', story: '<path d="M4 20V4h16v16M4 10h16M4 15h16"/>', group: '<rect x="3" y="3" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/><path d="M11 7h4v6"/>',
+  wizard: '<path d="M4 20V8h16v12M4 14h16M12 8v12"/><path d="M16 2l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" fill="currentColor"/>', case: '<path d="M5 4h10l4 4v12H5z"/><path d="M8 12h8M8 16h8"/>',
+  selfw: '<rect x="5" y="4" width="14" height="6"/><path d="M12 12v8M8 16l4 4 4-4"/>', nload: '<path d="M12 3v14M7 12l5 5 5-5"/><circle cx="12" cy="20" r="2" fill="currentColor"/>',
+  bload: '<path d="M3 20h18M5 6v11M10 6v11M15 6v11M20 6v11M3 6h18"/>', floor: '<path d="M3 14l9-5 9 5-9 5z"/><path d="M8 3v7M16 3v7"/>', mass: '<circle cx="12" cy="13" r="7"/><text x="8.5" y="17" font-size="9" fill="currentColor" stroke="none">m</text>',
+  summary: '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>', anal: '<path d="M7 4l12 8-12 8z" fill="currentColor"/>', eigen: '<path d="M3 12c3-8 6 8 9 0s6 8 9 0"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/>', unit: '<text x="2" y="16" font-size="10" fill="currentColor" stroke="none">kN·m</text>', setting: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/>',
+  fit: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>', iso: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
+  pan: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>', zoom: '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
+  rot: '<path d="M4 12a8 8 0 0 1 14-5"/><path d="M18 3v4h-4"/><path d="M20 12a8 8 0 0 1-14 5"/><path d="M6 21v-4h4"/>', select: '<path d="M5 3l12 8-5 1 3 7-2 1-3-7-4 4z" fill="currentColor"/>',
+  deselect: '<path d="M5 3l12 8-5 1 3 7-2 1-3-7-4 4z"/><path d="M15 3l6 6M21 3l-6 6"/>', grid: '<path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/>',
+  query: '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/><text x="7.5" y="13.5" font-size="8" fill="currentColor" stroke="none">?</text>', api: '<path d="M8 8 4 12l4 4M16 8l4 4-4 4M14 5l-4 14"/>',
+};
+function icon(n) { return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ""}</svg>`; }
+
+let selMode = "single";                       // single | window | polygon | crossline（末尾 - は選択解除）
+let polyPts = [];
+const recentNew = { nodes: [], elems: [] };
+
+function polyHitsSeg(poly, a, b, closed) {    // 画面上の折れ線（閉じた多角形）と線分の交差
+  const cr = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const n = poly.length;
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const p = poly[i], q = poly[(i + 1) % n];
+    const d1 = cr(p, q, a), d2 = cr(p, q, b), d3 = cr(a, b, p), d4 = cr(a, b, q);
+    if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return true;
+  }
+  return false;
+}
+function inPoly(poly, p) { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+  const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c; } return c; }
+function screenOf(k) { const r = renderer.domElement.getBoundingClientRect(); const q = nodeP(k).project(camera); return [(q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height, q.z]; }
+function drawPoly() {
+  let svg = $("polySvg"); if (!svg) { svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.id = "polySvg"; $("view").appendChild(svg); }
+  svg.innerHTML = polyPts.length ? `<polyline points="${polyPts.map(p => p.join(",")).join(" ")}${selMode.startsWith("polygon") && polyPts.length > 2 ? " " + polyPts[0].join(",") : ""}" />` : "";
+}
+function finishPoly(ctrl) {
+  const op = selMode.endsWith("-") ? "delete" : "add"; const pts = polyPts.slice(); polyPts = []; drawPoly();
+  if (pts.length < 2) return; pushSel(); const scr = {};
+  for (const k in model.nodes) scr[k] = screenOf(k);
+  if (selMode.startsWith("polygon")) {
+    const ins = k => inPoly(pts, scr[k]);
+    for (const k in model.nodes) if (ins(k)) sel.nodes[op](+k);
+    for (const e of model.elements) if ((ins(e.n1) && ins(e.n2)) || (ctrl && polyHitsSeg(pts, scr[e.n1], scr[e.n2], true))) sel.elems[op](e.id);
+  } else {                                     // クロスライン: 線と交差する要素
+    for (const e of model.elements) if (polyHitsSeg(pts, scr[e.n1], scr[e.n2], false)) sel.elems[op](e.id);
+  }
+  selChanged();
+}
+function setSelMode(m) {
+  selMode = m; polyPts = []; drawPoly(); controls.mode = null; document.querySelectorAll("[data-cm]").forEach(b => b.classList.remove("on"));
+  const t = { single: "単一／ウィンドウ選択（左ドラッグ: 左→右は完全に入ったもの、右→左は交差するものも）", window: "ウィンドウ選択", "window-": "ウィンドウで選択解除",
+    polygon: "ポリゴン選択: 頂点をクリック、最後はダブルクリック（Ctrl+ダブルクリックで境界に掛かる要素も）", "polygon-": "ポリゴンで選択解除",
+    crossline: "クロスライン選択: 線をクリックで引き、最後はダブルクリック", "crossline-": "クロスラインで選択解除" }[m];
+  status(t);
+}
+function setCamMode(m) { controls.mode = controls.mode === m ? null : m; document.querySelectorAll("[data-cm]").forEach(b => b.classList.toggle("on", b.dataset.cm === controls.mode));
+  status(controls.mode ? `${{ pan: "移動", zoom: "ズーム", rotate: "回転" }[controls.mode]}: 左ドラッグで操作（Esc で終了）` : "準備完了"); }
+
+// ---- 右クリックのコンテキストメニュー（Gen NX と同じく、よく使う機能） ----
+function ctxMenu(ev) {
+  ev.preventDefault(); closeMenus();
+  const m = document.createElement("div"); m.className = "ctx"; m.id = "ctx";
+  const items = [["全て選択", () => $("btnSelAll").click()], ["全選択解除", clearSel], ["前の選択", prevSel], ["最新のエンティティを選択", selRecent], null,
+    ["削除", () => (sel.elems.size || sel.nodes.size) && deleteSelection()], ["要素属性変更", () => openDlg("elemMod")], ["要素コピー/移動", () => openDlg("elemMove")], ["節点コピー/移動", () => openDlg("nodeMove")], null,
+    ["初期画面", () => setView("fit")], ["アイソメ図", () => setView("iso")], ["上部", () => setView("top")], ["正面", () => setView("front")], ["右側", () => setView("right")]];
+  for (const it of items) { if (!it) { m.appendChild(document.createElement("hr")); continue; }
+    const b = document.createElement("button"); b.textContent = it[0]; b.onclick = () => { closeMenus(); it[1](); }; m.appendChild(b); }
+  document.body.appendChild(m); m.style.left = ev.clientX + "px"; m.style.top = Math.min(ev.clientY, window.innerHeight - m.offsetHeight - 4) + "px";
+}
+function closeMenus() { const c = $("ctx"); if (c) c.remove(); document.querySelectorAll(".rdd.open").forEach(d => d.classList.remove("open")); }
+function selRecent() { pushSel(); sel.nodes = new Set(recentNew.nodes); sel.elems = new Set(recentNew.elems); selChanged(); }
+
+// ---- ステータスバー（カーソル下の節点・要素、座標、選択数） ----
+let hoverRAF = 0;
+function hover(ev) {
+  if (hoverRAF) return; hoverRAF = requestAnimationFrame(() => { hoverRAF = 0;
+    const r = renderer.domElement.getBoundingClientRect(); const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    if (mx < 0 || my < 0 || mx > r.width || my > r.height) return;
+    let best = null, bd = 8;
+    for (const k in model.nodes) { const s = screenOf(k); if (s[2] > 1) continue; const d = Math.hypot(s[0] - mx, s[1] - my); if (d < bd) { bd = d; best = k; } }
+    const f = v => nf(Number(cL(v).toFixed(4)));
+    if (best !== null) { const p = model.nodes[best]; $("sbHover").textContent = `節点-${best}`; $("sbU").textContent = `U: ${p.map(f).join(", ")}`; $("sbG").textContent = `G: ${p.map(f).join(", ")}`; return; }
+    mouse.x = (mx / r.width) * 2 - 1; mouse.y = -(my / r.height) * 2 + 1; raycaster.setFromCamera(mouse, camera); raycaster.params.Line.threshold = span() / 200;
+    const h = raycaster.intersectObjects(G.model.children, false).find(x => x.object.userData.elem);
+    if (h) { const e = h.object.userData.elem; const p = [h.point.x, h.point.y, h.point.z];
+      $("sbHover").textContent = `${e.type === "BEAM" ? "線要素" : "トラス要素"}-${e.id}`; $("sbU").textContent = `U: ${p.map(f).join(", ")}`; $("sbG").textContent = `G: ${p.map(f).join(", ")}`; }
+    else $("sbHover").textContent = "—";
+  });
+}
+
+// ---- ツリーメニューのタブ（メニュー・テーブル・グループ） ----
+function buildSideTrees() {
+  const mk = (rows) => rows.map(([lv, t, act]) => `<div class="tnode" style="--lv:${lv}" ${act ? `data-act="${esc(act)}"` : ""}><span class="tw">${act ? "" : "▼"}</span>${esc(t)}</div>`).join("");
+  const menu = [];
+  document.querySelectorAll(".rpanel").forEach(p => { const tab = document.querySelector(`.mtab[data-r=${p.dataset.r}]`); if (!tab) return; menu.push([0, tab.textContent.trim()]);
+    p.querySelectorAll(".rgroup").forEach(g => { const lab = g.querySelector(".rlabel"); menu.push([1, lab ? lab.textContent : ""]);
+      g.querySelectorAll("[data-dlg]").forEach(b => menu.push([2, b.textContent.replace(" ▾", "").trim(), "dlg:" + b.dataset.dlg])); }); });
+  $("menuTree").innerHTML = mk(menu);
+  $("tableTree").innerHTML = mk([[0, "モデル"], [1, "節点テーブル", "tbl:ntable"], [1, "要素テーブル", "tbl:etable"], [1, "材料テーブル", "dlg:material"], [1, "断面テーブル", "dlg:section"],
+    [0, "荷重"], [1, "荷重サマリー", "tbl:loads"], [0, "結果"], [1, "変位", "tbl:disp"], [1, "反力", "tbl:react"], [1, "梁要素の断面力", "tbl:force"], [1, "固有値", "tbl:modes"]]);
+  $("groupTree").innerHTML = mk([[0, "構造グループ"]].concat(Object.keys(model.groups || {}).map(g => [1, g, "grp:" + g])).concat([[0, "層"]], (model.stories || []).map(s => [1, s.name, "sty:" + s.name])));
+  document.querySelectorAll("#menuTree [data-act], #tableTree [data-act], #groupTree [data-act]").forEach(d => d.onclick = () => {
+    const [k, v] = d.dataset.act.split(/:(.*)/);
+    if (k === "dlg") openDlg(v);
+    if (k === "tbl") { if (!$("bottom").classList.contains("big")) $("bToggle").click(); showTab(v); }
+    if (k === "grp") { const g = model.groups[v]; pushSel(); sel.nodes = new Set(g.nodes); sel.elems = new Set(g.elems); selChanged(); }
+    if (k === "sty") { const f = attrSelect("story", [v], "floor"); pushSel(); sel.nodes = f.nodes; sel.elems = f.elems; selChanged(); } });
+}
+const _showLeft0 = showLeft;
+showLeft = function (w) {                                // eslint-disable-line no-func-assign
+  document.querySelectorAll(".ltab").forEach(b => b.classList.toggle("sel", b.dataset.l === w));
+  for (const [id, k] of [["tree", "tree"], ["dlg", "dlg"], ["menuTree", "menu"], ["tableTree", "tables"], ["groupTree", "groups"]]) $(id).classList.toggle("hidden", w !== k);
+  if (w === "menu" || w === "tables" || w === "groups") buildSideTrees();
+};
+void _showLeft0;
+
+// ---- 追加のダイアログ（ファイル・プロジェクト・選択・解析制御） ----
+let eigenCtl = { on: false, n: 6 };
+Object.assign(DLG, {
+  fileImport: { title: "外部ファイル読み込み（MIDAS MGT）", build(b) {
+    b.innerHTML = fs("MGT ファイル（Gen NX の テキスト出力）", fr("パス", `<input id="f_path" type="text" value="${esc($("mgtPath").value)}">`)
+      + `<div class="hint">Gen NX の「モデルデータテキスト出力」で書き出した .mgt を読みます。</div>`);
+    return { applyLabel: "読み込み", apply: wrap(() => loadModel("/api/open", { path: val("path") })) };
+  } },
+  fileDemo: { title: "例題を開く", build(b) {
+    b.innerHTML = fs("例題", fr("例題", `<select id="f_demo">${[...$("demoSelect").options].map(o => `<option value="${o.value}">${esc(o.textContent)}</option>`).join("")}</select>`));
+    return { applyLabel: "開く", apply: wrap(() => loadModel("/api/demo", { name: val("demo") })) };
+  } },
+  projInfo: { title: "プロジェクト情報", build(b) {
+    b.innerHTML = fs("プロジェクト", fr("名称", inp("name", model.name || "")) + fr("保存先", `<span class="muted">${esc(model.path || "（未保存）")}</span>`));
+    return { apply: wrap(() => cmd("set_name", { name: val("name") })) };
+  } },
+  units: { title: "単位系", build(b) {
+    b.innerHTML = fs("単位系", fr("長さ", selH("L", [["mm", "mm"], ["m", "m"]], U().L)) + fr("力", selH("F", [["kN", "kN"], ["N", "N"]], U().F)))
+      + `<div class="hint">画面に表示されているすべての数値を新しい単位で表示します（内部の値は変わりません）。ステータスバーでも変更できます。</div>`;
+    return { apply: () => { $("unitL").value = val("L"); $("unitF").value = val("F"); $("unitF").onchange(); } };
+  } },
+  basic: { title: "解析モデルの基本設定", build(b) {
+    b.innerHTML = fs("質量", chk("sw", "自重を質量に変換（X, Y, Z）", model.selfweight_mass));
+    return { apply: wrap(() => cmd("mass_options", { selfweight_mass: F("sw").checked })) };
+  } },
+  selVolume: { title: "ボリュームで選択", build(b) {
+    const L = uL(); const bb = bounds(); const mn = bb.min, mx = bb.max;
+    b.innerHTML = fs("XYZ 指定", ["X", "Y", "Z"].map((c, i) => fr(`${c} 最小／最大`, `<input id="f_${c}0" class="n" value="${nf(cL([mn.x, mn.y, mn.z][i]))}"><input id="f_${c}1" class="n" value="${nf(cL([mx.x, mx.y, mx.z][i]))}"><span class="u">${L}</span>`)).join("")
+      + `<div class="btnrow"><button id="f_mm">最大最小設定</button></div>`) + fs("対象", radios("what", [["both", "節点と要素"], ["n", "節点"], ["e", "要素"]], "both"));
+    F("mm").onclick = () => openDlg("selVolume");
+    return { applyLabel: "選択", apply: () => { const lim = ["X", "Y", "Z"].map(c => [toL(num(c + "0")), toL(num(c + "1"))]); const tol = Math.max(1e-3, span() * 1e-6);
+      const ins = k => model.nodes[k].every((v, i) => v >= lim[i][0] - tol && v <= lim[i][1] + tol); pushSel(); const w = radioVal("what");
+      if (w !== "e") Object.keys(model.nodes).filter(ins).forEach(k => sel.nodes.add(+k));
+      if (w !== "n") model.elements.filter(e => ins(e.n1) && ins(e.n2)).forEach(e => sel.elems.add(e.id)); selChanged(); } };
+  } },
+  eigenCtl: { title: "固有値解析制御", build(b) {
+    b.innerHTML = fs("固有値解析", chk("on", "固有値解析を行う（解析実行で静的解析と一緒に）", eigenCtl.on) + fr("解析するモード数", inp("n", eigenCtl.n)))
+      + `<div class="hint">質量は 荷重 → 質量（節点質量・荷重を質量に変換）とプロジェクト → 基本設定（自重を質量に変換）。解法は自作の一般化固有値（Gen NX の Subspace／Lanczos とは別。結果は同じになるはずだが未照合）。</div>`;
+    return { apply: () => { eigenCtl = { on: F("on").checked, n: num("n", 6) }; $("numModes").value = eigenCtl.n; msg(`固有値解析制御: ${eigenCtl.on ? eigenCtl.n + " モード" : "行わない"}`, "ok"); } };
+  } },
+});
+
+// ---- 結びつけ ----
+window.addEventListener("load", () => {
+  document.querySelectorAll("[data-ic]").forEach(b => { b.insertAdjacentHTML("afterbegin", icon(b.dataset.ic)); });
+  document.querySelectorAll(".rdd > button").forEach(b => b.onclick = e => { e.stopPropagation(); const d = b.parentElement; const was = d.classList.contains("open"); closeMenus(); if (!was) d.classList.add("open"); });
+  document.querySelectorAll(".ddm button").forEach(b => b.addEventListener("click", () => setTimeout(closeMenus, 0)));
+  document.addEventListener("click", e => { if (!e.target.closest(".rdd") && !e.target.closest(".ctx")) closeMenus(); });
+  document.querySelectorAll("[data-cm]").forEach(b => b.onclick = () => setCamMode(b.dataset.cm));
+  document.querySelectorAll("[data-sm]").forEach(b => b.addEventListener("click", () => setSelMode(b.dataset.sm)));
+  document.querySelectorAll("[data-tgl]").forEach(b => b.onclick = () => { const c = $(b.dataset.tgl); c.checked = !c.checked; c.onchange && c.onchange(); b.classList.toggle("on", c.checked); });
+  $("btnSelRecent").onclick = selRecent;
+  const cv = renderer.domElement;
+  cv.addEventListener("contextmenu", ctxMenu);
+  cv.addEventListener("pointermove", hover);
+  cv.addEventListener("click", ev => {
+    if (!selMode.startsWith("polygon") && !selMode.startsWith("crossline")) return;
+    ev.stopImmediatePropagation();
+    const r = cv.getBoundingClientRect(); polyPts.push([ev.clientX - r.left, ev.clientY - r.top]); drawPoly(); }, true);
+  cv.addEventListener("dblclick", ev => { if (selMode.startsWith("polygon") || selMode.startsWith("crossline")) { ev.preventDefault(); finishPoly(ev.ctrlKey); } });
+  // 解析実行で固有値も（固有値解析制御があれば）
+  const run = $("btnSolve").onclick; $("btnSolve").onclick = async () => { await run(); if (eigenCtl.on) $("btnModal").click(); };
+});
+document.addEventListener("keydown", ev => {
+  if (/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName) || ev.target.isContentEditable) return;
+  const k = ev.key.toLowerCase();
+  if (ev.key === "Escape") { closeMenus(); if (controls.mode) setCamMode(controls.mode); if (polyPts.length) { polyPts = []; drawPoly(); } }
+  if (ev.ctrlKey && ev.shiftKey && !ev.altKey) {
+    const v = { i: "iso", t: "top", b: "bottom", l: "left", r: "right", f: "front", e: "back" }[k];
+    if (v) { ev.preventDefault(); setView(v); }
+    if (k === "s") { ev.preventDefault(); setSelMode("single"); }
+    if (k === "w") { ev.preventDefault(); status("ズームウィンドウは未対応（マウスホイールでズーム）"); }
+  }
+  if (ev.ctrlKey && !ev.shiftKey && !ev.altKey && k === "0") { ev.preventDefault(); setView("fit"); }
+  if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.key.startsWith("Arrow")) { ev.preventDefault(); const d = 40; controls.pan({ ArrowLeft: d, ArrowRight: -d, ArrowUp: 0, ArrowDown: 0 }[ev.key], { ArrowUp: d, ArrowDown: -d, ArrowLeft: 0, ArrowRight: 0 }[ev.key]); }
+  if (ev.ctrlKey && ev.altKey && ev.key.startsWith("Arrow")) { ev.preventDefault(); const d = 30; controls.rotate({ ArrowLeft: -d, ArrowRight: d, ArrowUp: 0, ArrowDown: 0 }[ev.key], { ArrowUp: -d, ArrowDown: d, ArrowLeft: 0, ArrowRight: 0 }[ev.key]); }
+  if (ev.ctrlKey && ev.altKey && !ev.shiftKey) {
+    const d = { "2": "nodeDel", "4": "nodeRot", "6": "nodeMir", "7": "nodeDiv", "8": "nodeMerge" }[k];
+    if (d) { ev.preventDefault(); openDlg(d); }
+    if (k === "n") { ev.preventDefault(); if (!$("bottom").classList.contains("big")) $("bToggle").click(); showTab("ntable"); }
+  }
+  if (ev.altKey && !ev.ctrlKey && !ev.shiftKey) { const d = { "2": "elemDel", "4": "elemRot", "6": "elemMir" }[k]; if (d) { ev.preventDefault(); openDlg(d); } }
+});
+// 新しく作った節点・要素（最新のエンティティ）と選択数（N: , E: ）
+const _applyModel0 = applyModel;
+applyModel = function (r) {                              // eslint-disable-line no-func-assign
+  const pn = new Set(Object.keys(model ? model.nodes : {}).map(Number)), pe = new Set((model ? model.elements : []).map(e => e.id));
+  _applyModel0(r);
+  const nn = Object.keys(model.nodes).map(Number).filter(k => !pn.has(k)), ne = model.elements.map(e => e.id).filter(k => !pe.has(k));
+  if (nn.length || ne.length) { recentNew.nodes = nn; recentNew.elems = ne; }
+};
+const _selChanged0 = selChanged;
+selChanged = function () { _selChanged0(); $("sbNE").textContent = `N: ${sel.nodes.size}, E: ${sel.elems.size}`; };  // eslint-disable-line no-func-assign

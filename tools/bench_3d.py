@@ -122,6 +122,7 @@ if __name__ == "__main__":
     if "--push" in sys.argv:
         from framesolver.gennx import GenNX
         g = GenNX(timeout=600)
+        g.call("POST", "/doc/NEW", {"Argument": {}})
         print(g.push_model(m))
         g.analyze(SAVE)
         b = {}

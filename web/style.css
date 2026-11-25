@@ -148,3 +148,35 @@ table.et td[contenteditable]:focus { background: #fff3c4; }
 .fr > label.k { width: 92px; }
 #dlgBody { overflow-x: hidden; }
 #btabs { overflow-x: auto; } .btab { white-space: nowrap; flex: none; }
+
+/* ---- Gen NX 風のリボン（大きいアイコン＋下にラベル）・ドロップダウン・右クリック・ステータスバー ---- */
+#app { grid-template-rows: 26px 30px 92px 1fr 24px; }
+.hide-old { display: none !important; }
+.rb { display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 54px; max-width: 88px; padding: 4px 6px 2px;
+  background: transparent; border: 1px solid transparent; border-radius: 3px; color: #e8e8e8; cursor: pointer; font-size: 11px; line-height: 1.15; text-align: center; white-space: normal; }
+.rb:hover, .rdd.open > .rb { background: #4b4f58; border-color: #626672; }
+.rb.on { background: #2f6fd6; border-color: #2f6fd6; }
+.rb.big { min-width: 70px; }
+.rb .ic { width: 26px; height: 26px; color: #9fd0ff; flex: none; }
+.rb.big .ic { color: #ff6b6b; }
+.rgroup { padding: 2px 6px; min-width: 0; }
+.rdd { position: relative; display: inline-block; }
+.ddm { display: none; position: absolute; left: 0; top: 100%; z-index: 50; background: #2b2d31; border: 1px solid #55585f; min-width: 200px; padding: 3px 0; box-shadow: 0 4px 10px rgba(0,0,0,.35); }
+.rdd.open .ddm { display: block; }
+.ddm button { display: block; width: 100%; text-align: left; background: transparent; color: #e6e6e6; border: 0; padding: 5px 12px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ddm button:hover { background: #3e64a8; }
+.fmenu .ftab { background: #d4202c; color: #fff; font-weight: 600; }
+#menubar { overflow: visible; position: relative; z-index: 40; }
+#ribbon { z-index: 30; overflow: visible; }
+.ctx { position: fixed; z-index: 100; background: #fff; border: 1px solid #9aa3ae; box-shadow: 0 4px 12px rgba(0,0,0,.25); padding: 3px 0; min-width: 190px; }
+.ctx button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 4px 14px; font-size: 12px; cursor: pointer; }
+.ctx button:hover { background: #dbe7fb; }
+.ctx hr { border: 0; border-top: 1px solid #e1e4e8; margin: 3px 0; }
+#selRect.cross { border-style: dashed; border-color: #16a34a; background: rgba(22, 163, 74, 0.06); }
+#selRect:not(.cross) { border-style: solid; }
+#polySvg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+#polySvg polyline { fill: rgba(212, 32, 44, 0.06); stroke: #d4202c; stroke-width: 1.2; stroke-dasharray: 4 3; }
+.sbox { background: #f8f9fa; border: 1px solid #c8cacd; border-radius: 2px; padding: 0 6px; min-width: 70px; white-space: nowrap; font-size: 11px; }
+.sbox.w1 { min-width: 140px; }
+.ltab { padding: 4px 6px !important; font-size: 11px !important; }
+#menuTree, #tableTree, #groupTree { flex: 1; overflow: auto; padding: 4px 0; }

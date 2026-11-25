@@ -7,7 +7,9 @@ MIDAS Gen NX の考え方に合わせる:
 - 剛床: 層（レベル Z）にある節点の DX・DY・RZ を、層の代表点（仮想節点）に従属させる。
     Gen NX は質量重心に代表節点を作る。静的解析の結果は代表点の位置に依らないので、
     ここでは層の節点の図心に仮想の代表点を置く。
-- 支点で拘束された自由度は剛床・剛体連結から外す（Gen NX「剛床と重複された自由度は自動解除」）。
+- 剛床の節点にある支点は、剛床と重なる DX・DY・RZ を外す（Gen NX で確認: 剛床が優先され、
+  最下層を剛床にすると水平に止まらず不安定になる。Gen NX は 1e+103 の値を出して続けるが、ここではエラーで止める）。
+- 剛体連結の従属節点が支点のときは支点を優先する（Gen NX の動きは未確認）。
 - どの要素・バネ・支点にもつながらない自由度（トラスだけの節点の回転など）は自動で拘束する
   （Gen NX も特異性エラーを防ぐため自動拘束する）。
 
@@ -40,7 +42,7 @@ def build_mpc(model, order, index, n, fixed):
     """多点拘束を作る。戻り値 (relations, nv, info)。
     relations: {従属 DOF: {独立 DOF: 係数}}（DOF は 0..n+nv-1）。"""
     rel = {}
-    info = {"diaphragms": [], "links": 0, "released": 0}
+    info = {"diaphragms": [], "links": 0, "released": 0, "support_released": {}}
 
     def put(sd, coefs, what):
         if fixed[sd]:
@@ -101,6 +103,11 @@ def build_mpc(model, order, index, n, fixed):
         v = n + nv; nv += 3                     # 仮想の代表点 (ux, uy, rz)
         for k in nodes:
             x, y, _ = model.nodes[k]; b = index[k] * DOF
+            # Gen NX と同じ: 剛床の節点の支点は、剛床と重なる DX・DY・RZ を外す（剛床が優先）
+            for d in (0, 1, 5):
+                if fixed[b + d]:
+                    fixed[b + d] = False
+                    info["support_released"].setdefault(k, []).append("DX DY DZ RX RY RZ".split()[d])
             put(b + 0, {v: 1.0, v + 2: -(y - yc)}, f"剛床 {st['name']}")
             put(b + 1, {v + 1: 1.0, v + 2: (x - xc)}, f"剛床 {st['name']}")
             put(b + 5, {v + 2: 1.0}, f"剛床 {st['name']}")

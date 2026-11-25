@@ -30,6 +30,8 @@ class Props:
     cz: float = 0.0
     Zy: float = 0.0   # 断面係数 = Iy / (z方向の最大縁距離)
     Zz: float = 0.0   # 断面係数 = Iz / (y方向の最大縁距離)
+    Asy: float = 0.0  # せん断有効断面積（Gen NX の式。0 = 未定義）
+    Asz: float = 0.0
 
     def as_tuple(self):
         return (self.A, self.Iy, self.Iz, self.J)
@@ -76,7 +78,7 @@ def rectangle(b, h):
     a, bb = max(b, h) / 2, min(b, h) / 2       # 長半辺 a、短半辺 b
     # J = a b^3 (16/3 - 3.36 (b/a)(1 - b^4/(12 a^4)))  （中実矩形、便覧）
     J = a * bb ** 3 * (16 / 3 - 3.36 * (bb / a) * (1 - (bb ** 4) / (12 * a ** 4)))
-    return Props(A, Iy, Iz, J, Zy=Iy / (h / 2), Zz=Iz / (b / 2))
+    return Props(A, Iy, Iz, J, Zy=Iy / (h / 2), Zz=Iz / (b / 2), Asy=A * 5 / 6, Asz=A * 5 / 6)
 
 
 def circle(d):
@@ -84,7 +86,7 @@ def circle(d):
     A = math.pi * r ** 2
     I = math.pi * d ** 4 / 64
     J = math.pi * d ** 4 / 32
-    return Props(A, I, I, J, Zy=I / r, Zz=I / r)
+    return Props(A, I, I, J, Zy=I / r, Zz=I / r, Asy=0.9 * A, Asz=0.9 * A)
 
 
 def pipe(D, t):
@@ -93,7 +95,7 @@ def pipe(D, t):
     A = math.pi / 4 * (D ** 2 - d ** 2)
     I = math.pi / 64 * (D ** 4 - d ** 4)
     J = math.pi / 32 * (D ** 4 - d ** 4)   # 閉断面＝極二次モーメント
-    return Props(A, I, I, J, Zy=I / (D / 2), Zz=I / (D / 2))
+    return Props(A, I, I, J, Zy=I / (D / 2), Zz=I / (D / 2), Asy=A / 2, Asz=A / 2)
 
 
 # ================= 箱（閉断面） =================
@@ -109,7 +111,7 @@ def box(H, B, tw, tf=None):
     Am = bm * hm
     loop = 2 * (bm / tf + hm / tw)
     J = 4 * Am ** 2 / loop
-    return Props(A, Iy, Iz, J, Zy=Iy / (H / 2), Zz=Iz / (B / 2))
+    return Props(A, Iy, Iz, J, Zy=Iy / (H / 2), Zz=Iz / (B / 2), Asy=2 * B * tf, Asz=2 * H * tw)
 
 
 # ================= 開断面 =================
@@ -122,8 +124,9 @@ def h_section(H, B, tw, tf):
         _Rect(tw, hw, 0, 0),               # ウェブ
     ]
     A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
-    J = _J_open_thin([(B, tf), (B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J, Zy=Zy, Zz=Zz)
+    # Gen NX と同じ: ウェブ長はフランジ厚中心間 H - tf（/ope/SECTPROP で一致を確認）
+    J = _J_open_thin([(B, tf), (B, tf), (H - tf, tw)])
+    return Props(A, Iy, Iz, J, Zy=Zy, Zz=Zz, Asy=2 * B * tf * 5 / 6, Asz=H * tw)
 
 
 def tee(H, B, tw, tf):
@@ -134,8 +137,9 @@ def tee(H, B, tw, tf):
         _Rect(tw, hw, 0, hw / 2),
     ]
     A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
-    J = _J_open_thin([(B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J, cz=cz, Zy=Zy, Zz=Zz)
+    # Gen NX と同じ: ウェブ長 H - tf/2（/ope/SECTPROP で一致を確認）
+    J = _J_open_thin([(B, tf), (H - tf / 2, tw)])
+    return Props(A, Iy, Iz, J, cz=cz, Zy=Zy, Zz=Zz, Asy=B * tf * 5 / 6, Asz=H * tw)
 
 
 def channel(H, B, tw, tf):
@@ -147,11 +151,12 @@ def channel(H, B, tw, tf):
         _Rect(tw, hw, tw / 2, 0),
     ]
     A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
-    J = _J_open_thin([(B, tf), (B, tf), (hw, tw)])
-    return Props(A, Iy, Iz, J, cy=cy, Zy=Zy, Zz=Zz)
+    # Gen NX と同じ: 中心線の長さ（フランジ B - tw/2、ウェブ H - tf）
+    J = _J_open_thin([(B - tw / 2, tf), (B - tw / 2, tf), (H - tf, tw)])
+    return Props(A, Iy, Iz, J, cy=cy, Zy=Zy, Zz=Zz, Asy=2 * B * tf * 5 / 6, Asz=H * tw)
 
 
-def lip_channel(H, B, C, t):
+def lip_channel_centerline(H, B, C, t):
     """リップ溝形鋼（軽溝形、冷間成形）C-HxBxCxt。板厚一定 t、薄肉中心線で計算。"""
     # 中心線寸法
     h = H - t          # ウェブ中心線長
@@ -167,6 +172,39 @@ def lip_channel(H, B, C, t):
     A, Iy, Iz, cy, cz, Zy, Zz = _compose(rects)
     J = _J_open_thin([(h, t), (b, t), (b, t), (c, t), (c, t)])
     return Props(A, Iy, Iz, J, cy=cy, Zy=Zy, Zz=Zz)
+
+
+def lip_channel(H, B, C, t):
+    """リップ溝形鋼 C-HxBxCxt（Gen NX の CC）。Gen NX と同じく 4 つの角を
+    内側半径 0・外側半径 t の 1/4 円にする（/ope/SECTPROP で A・I・J・Asy・Asz の一致を確認）。
+    原点: ウェブ外面 y=0、高さ中央 z=0。フランジは +y 側。"""
+    r = t
+    parts = []                                        # (面積, yc, zc, Iyy自身, Izz自身)
+
+    def rect(w, h, yc, zc):
+        parts.append((w * h, yc, zc, w * h ** 3 / 12, h * w ** 3 / 12))
+
+    def qdisk(yc0, zc0, sy, sz):                      # 中心 (yc0,zc0)、象限 (sy,sz) の 1/4 円
+        a = math.pi * r ** 2 / 4; e = 4 * r / (3 * math.pi); i0 = math.pi * r ** 4 / 16
+        # 自身の図心まわり = 中心まわり - a e²
+        parts.append((a, yc0 + sy * e, zc0 + sz * e, i0 - a * e * e, i0 - a * e * e))
+
+    rect(t, H - 2 * t, t / 2, 0)                                  # ウェブ平坦部
+    for sz in (1, -1):
+        zf = sz * (H / 2 - t / 2)
+        rect(B - 2 * t, t, B / 2, zf)                             # フランジ平坦部
+        rect(t, C - t, B - t / 2, sz * (H / 2 - t - (C - t) / 2))  # リップ平坦部
+        qdisk(t, sz * (H / 2 - t), -1, sz)                        # ウェブ側の角
+        qdisk(B - t, sz * (H / 2 - t), 1, sz)                     # リップ側の角
+    A = sum(p[0] for p in parts)
+    cy = sum(p[0] * p[1] for p in parts) / A
+    Iy = sum(p[3] + p[0] * p[2] ** 2 for p in parts)
+    Iz = sum(p[4] + p[0] * (p[1] - cy) ** 2 for p in parts)
+    J = A * t ** 2 / 3                                            # Gen NX: 中心線長 × t³/3 = A t²/3
+    arc = math.pi * t / 4
+    Asy = 2 * t * (B - 2 * t + arc)
+    Asz = t * (H - 2 * t + 2 * arc) + 5 / 3 * t * (C - t)
+    return Props(A, Iy, Iz, J, cy=cy, Zy=Iy / (H / 2), Zz=Iz / max(cy, B - cy), Asy=Asy, Asz=Asz)
 
 
 def angle(A_leg, B_leg, t):
@@ -279,5 +317,9 @@ def from_mgt_section_row(row):
             return angle(d[0], d[1], d[2])
         if shape == "C":                     # H, B1, tw, tf1
             return channel(d[0], d[1], d[2], d[3])
+        if shape == "SB":                    # H（せい）, B（幅）… Gen NX の並び
+            return rectangle(d[1], d[0])
+        if shape == "T":                     # H, B, tw, tf
+            return tee(d[0], d[1], d[2], d[3])
         dims = d
     return from_name(shape, [x for x in dims if x] if shape in ("SR", "P", "SB") else dims)

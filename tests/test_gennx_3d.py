@@ -31,10 +31,9 @@ for lc, r in raw.items():
     for e, pts in a[lc]["beam"].items():
         for nm, va in pts.items():
             vb = b["beam"][e][nm]
-            for i in (0, 1, 2, 4, 5):
+            for i in (0, 1, 2, 3, 4, 5):
                 d = abs(va[i] - vb[i]) / sc[i]
                 assert d < 1e-4, f"{lc} 要素{e} {nm} {'N Qy Qz T My Mz'.split()[i]}: 自作 {va[i]} / Gen NX {vb[i]}"
             worstT = max(worstT, abs(va[3] - vb[3]) / sc[3])
-    ok += 1; print(f"OK {lc} 梁の断面力 N・Qy・Qz・My・Mz: 全要素 5 点 0.01% 以内（ねじり T の差 最大 {worstT * 100:.2f}%）")
-    assert worstT < 0.02
+    ok += 1; print(f"OK {lc} 梁の断面力 N・Qy・Qz・T・My・Mz: 全要素 5 点 0.01% 以内")
 print(f"\n全 {ok} 項目 OK。")

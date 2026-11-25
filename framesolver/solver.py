@@ -201,7 +201,7 @@ class System:
             try:
                 self._lu = splu(Kff)
             except RuntimeError:
-                raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）") from None
+                raise ValueError(self._singular_msg()) from None
         return self._lu
 
     def solve_u(self, F):
@@ -215,8 +215,16 @@ class System:
             # 不安定（機構）の検出: 残差が大きい、または変位が非現実的に大きい
             res = self.Kr[self.free_r][:, self.free_r] @ ur[self.free_r] - Fr[self.free_r]
             if not np.all(np.isfinite(ur)) or np.linalg.norm(res) > 1e-6 * max(np.linalg.norm(Fr), 1e-9) + 1e-9:
-                raise ValueError("剛性行列が特異です（支点不足・不安定な部分があります）")
+                raise ValueError(self._singular_msg())
         return (self.T @ ur)[:self.n]
+
+    def _singular_msg(self):
+        sr = self.info.get("support_released") or {}
+        if sr:
+            return ("剛性行列が特異です（不安定）。剛床の層にある支点 " + "、".join(map(str, list(sr)[:6]))
+                    + (" ほか" if len(sr) > 6 else "") + " の DX・DY・RZ を Gen NX と同じく外したため、水平に止まっていません。"
+                    "最下層（支点の層）の剛床を外してください")
+        return "剛性行列が特異です（支点不足・不安定な部分があります）"
 
 
 def fixed_mask(model: Model, order, index, n):
@@ -299,7 +307,7 @@ def solve(model: Model, load_cases=None):
         disp = {nid: u[index[nid] * DOF: index[nid] * DOF + DOF] for nid in order}
         reactions = {}
         for nid in order:
-            sup = model.supports.get(nid, [False] * 6)
+            sup = list(sysm.fixed[index[nid] * DOF: index[nid] * DOF + DOF])   # 剛床で外れた支点は反力なし
             kv = springs.get(nid)
             if not any(sup) and kv is None:
                 continue

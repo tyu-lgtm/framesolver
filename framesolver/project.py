@@ -581,18 +581,10 @@ def section_from_input(a):
             "B": lambda: [d[0], d[1], d[2], d[3] or d[2]],
             "P": lambda: [d[0], d[1]], "SB": lambda: [d[0], d[1]], "SR": lambda: [d[0]],
             "L": lambda: [d[0], d[1], d[2], d[2]], "C": lambda: [d[0], d[1], d[2], d[3]],
-            "CC": lambda: [d[0], d[1], d[3], 0, d[2]]}[shape]()
+            "CC": lambda: [d[0], d[1], d[3], 0, d[2]], "T": lambda: [d[0], d[1], d[2], d[3]]}[shape]()
     pr = _props_from_shape(shape, dims)
-    # せん断有効断面積（Gen NX と同じ考え方の近似: H・溝形は せい×ウェブ、箱は 2·せい·厚、管は A/2、矩形は A/1.2）
-    Asz = Asy = 0.0
-    if shape in ("H", "C"):
-        Asz = d[0] * d[2]; Asy = 2 * d[1] * d[3] / 1.2
-    elif shape == "B":
-        Asz = 2 * d[0] * d[2]; Asy = 2 * d[1] * (d[3] or d[2])
-    elif shape == "P":
-        Asz = Asy = pr.A / 2
-    elif shape in ("SB", "SR"):
-        Asz = Asy = pr.A / (1.2 if shape == "SB" else 1.111)
+    # せん断有効断面積は Gen NX の式（section_props の各形状。山形鋼は式が不明のため 0）
+    Asy, Asz = pr.Asy, pr.Asz
     out = {"A": pr.A, "Iy": pr.Iy, "Iz": pr.Iz, "J": pr.J, "Asy": Asy, "Asz": Asz,
            "Zy": pr.Zy, "Zz": pr.Zz}
     if not a.get("shear", False):          # せん断変形を考えない（Gen NX でせん断断面積 0）

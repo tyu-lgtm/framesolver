@@ -15,232 +15,196 @@
     <button class="qbtn" id="qRedo" title="やり直し (Ctrl+Y)">↷</button>
     <span id="title">framesolver - [無題]</span></div>
 
-  <!-- メニュータブ（Gen NX と同じ並び） -->
+  <!-- メニュータブ（Gen NX と同じ並び。ファイルは ≡ のメニュー） -->
   <div id="menubar">
-    <button class="mtab" data-r="file">ファイル</button>
+    <div class="rdd fmenu"><button class="mtab ftab">≡ ファイル</button><div class="ddm">
+      <button data-dlg="fileNew">新規プロジェクト</button><button data-dlg="fileOpen">プロジェクトを開く</button>
+      <button id="btnSaveR">保存 (Ctrl+S)</button><button data-dlg="fileSave">名前を付けて保存</button>
+      <button data-dlg="fileImport">外部ファイル読み込み（MGT）</button><button data-dlg="fileDemo">例題を開く</button></div></div>
+    <button class="mtab" data-r="project">プロジェクト</button>
     <button class="mtab" data-r="view">表示</button>
     <button class="mtab" data-r="struct">構造</button>
     <button class="mtab sel" data-r="nodeelem">節点/要素</button>
-    <button class="mtab" data-r="prop">特性</button>
+    <button class="mtab" data-r="prop">材料/断面</button>
     <button class="mtab" data-r="bndr">境界条件</button>
     <button class="mtab" data-r="load">荷重</button>
     <button class="mtab" data-r="anal">解析</button>
     <button class="mtab" data-r="result">結果</button>
-    <button class="mtab" data-r="gennx">Gen NX連携</button>
+    <button class="mtab" data-r="query">照会</button>
+    <button class="mtab" data-r="gennx">Apps</button>
   </div>
 
-  <!-- リボン -->
+  <!-- リボン（グループ名・並びは Gen NX のオンラインマニュアル目次どおり） -->
   <div id="ribbon">
-    <div class="rpanel" data-r="file">
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="fileNew">新規</button>
-        <button class="rbtn" data-dlg="fileOpen">開く</button>
-        <button class="rbtn" id="btnSaveR">保存</button>
-        <button class="rbtn" data-dlg="fileSave">名前を付けて保存</button>
-      </div><div class="rlabel">プロジェクト（.fsj）</div></div>
-      <div class="rgroup"><div class="ritems">
+    <div class="rpanel" data-r="project">
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="projInfo" data-ic="info">プロジェクト情報</button></div><div class="rlabel">管理情報</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="units" data-ic="unit">単位系</button><button class="rb" data-dlg="basic" data-ic="setting">基本設定</button></div><div class="rlabel">基本設定</div></div>
+      <div class="rgroup hide-old"><div class="ritems">
         <select id="demoSelect">
-          <option value="simplebeam">単純梁 中央集中（節点荷重）</option>
-          <option value="simplebeam_member">単純梁 部材途中の集中</option>
-          <option value="simple_udl">単純梁 等分布</option>
-          <option value="cantilever">片持ち梁 先端集中</option>
-          <option value="fixed_udl">両端固定梁 等分布</option>
-          <option value="frame">2層ラーメン</option>
-        </select>
+          <option value="simplebeam">単純梁 中央集中（節点荷重）</option><option value="simplebeam_member">単純梁 部材途中の集中</option>
+          <option value="simple_udl">単純梁 等分布</option><option value="cantilever">片持ち梁 先端集中</option>
+          <option value="fixed_udl">両端固定梁 等分布</option><option value="frame">2層ラーメン</option></select>
         <button id="btnDemo" class="rbtn">読込</button>
-      </div><div class="rlabel">例題</div></div>
-      <div class="rgroup"><div class="ritems">
         <select id="fileSelect"><option value="">（MGT を選ぶ）</option></select>
-        <input id="mgtPath" type="text" placeholder="model.mgt / model.fsj のフルパス">
-        <button id="btnOpen" class="rbtn">開く</button>
-      </div><div class="rlabel">Gen NX の MGT（テキスト）を読み込む</div></div>
+        <input id="mgtPath" type="text" placeholder="model.mgt / model.fsj のフルパス"><button id="btnOpen" class="rbtn">開く</button>
+      </div><div class="rlabel">例題・外部ファイル</div></div>
     </div>
 
     <div class="rpanel" data-r="view">
       <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-v="iso">等角</button>
-        <button class="rbtn" data-v="front">正面 (X-Z)</button>
-        <button class="rbtn" data-v="side">側面 (Y-Z)</button>
-        <button class="rbtn" data-v="top">上面 (X-Y)</button>
-        <button class="rbtn" data-v="fit">全体表示</button>
-      </div><div class="rlabel">視点</div></div>
+        <button class="rb" data-v="fit" data-ic="fit" title="Ctrl+0">初期画面</button>
+        <div class="rdd"><button class="rb" data-ic="iso">視点 ▾</button><div class="ddm">
+          <button data-v="iso">アイソメ図 (Ctrl+Shift+I)</button><button data-v="top">上部 (Ctrl+Shift+T)</button><button data-v="bottom">下部 (Ctrl+Shift+B)</button>
+          <button data-v="left">左側 (Ctrl+Shift+L)</button><button data-v="right">右側 (Ctrl+Shift+R)</button><button data-v="front">正面 (Ctrl+Shift+F)</button><button data-v="back">背面 (Ctrl+Shift+E)</button></div></div>
+        <button class="rb" data-cm="pan" data-ic="pan">移動</button><button class="rb" data-cm="zoom" data-ic="zoom">ズーム</button><button class="rb" data-cm="rotate" data-ic="rot">回転</button>
+      </div><div class="rlabel">表示</div></div>
       <div class="rgroup"><div class="ritems col">
         <label class="chk"><input type="checkbox" id="chkNodeIds"> 節点番号</label>
         <label class="chk"><input type="checkbox" id="chkElemIds"> 要素番号</label>
-        <label class="chk"><input type="checkbox" id="chkForce"> 軸力で色分け</label>
-      </div><div class="rlabel">番号</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <label class="chk"><input type="checkbox" id="chkBndr" checked> 境界条件（支持・バネ・剛体連結・剛床）</label>
-        <label class="chk"><input type="checkbox" id="chkAxes"> 要素座標軸（x 赤・y 緑・z 青）</label>
         <label class="chk"><input type="checkbox" id="chkSecName"> 断面名</label>
+      </div><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkBndr" checked> 境界条件</label>
+        <label class="chk"><input type="checkbox" id="chkAxes"> 要素座標軸</label>
+        <label class="chk"><input type="checkbox" id="chkForce"> 軸力で色分け</label>
       </div><div class="rlabel">ディスプレイ</div></div>
-      <div class="rgroup"><div class="ritems grid2">
-        <button class="rbtn sm" data-dlg="selAttr">属性別選択</button>
-        <button class="rbtn sm" data-dlg="selPlane">平面で選択</button>
-        <button class="rbtn sm" id="btnSelAll" title="Ctrl+Shift+A">全て選択</button>
-        <button class="rbtn sm" id="btnSelNone">全選択解除</button>
-        <button class="rbtn sm" id="btnSelInv">反転</button>
-        <button class="rbtn sm" id="btnSelPrev">前の選択</button>
-      </div><div class="rlabel">選択（Shift+ドラッグで窓選択）</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <button class="rbtn sm" data-dlg="group">グループ</button>
-        <button class="rbtn sm" data-dlg="grid">線グリッド</button>
-      </div><div class="rlabel">グループ・グリッド</div></div>
+      <div class="rgroup"><div class="ritems">
+        <div class="rdd"><button class="rb" data-ic="select">選択 ▾</button><div class="ddm">
+          <button data-sm="single">単一 (Ctrl+Shift+S)</button><button data-sm="window">ウィンドウ</button><button data-sm="polygon">ポリゴン</button>
+          <button data-sm="crossline">クロスライン</button><button data-dlg="selPlane">平面...</button><button data-dlg="selVolume">ボリューム...</button>
+          <button data-dlg="selAttr">属性別選択...</button><button id="btnSelAll">全て選択 (Ctrl+Shift+A)</button>
+          <button id="btnSelPrev">前の選択</button><button id="btnSelRecent">最新のエンティティを選択</button><button id="btnSelInv">反転</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="deselect">選択解除 ▾</button><div class="ddm">
+          <button id="btnSelNone">全選択解除</button><button data-sm="window-">ウィンドウ</button><button data-sm="polygon-">ポリゴン</button><button data-sm="crossline-">クロスライン</button></div></div>
+      </div><div class="rlabel">選択</div></div>
+      <div class="rgroup"><div class="ritems">
+        <button class="rb" data-dlg="grid" data-ic="grid">グリッド定義</button>
+        <div class="ritems col"><label class="chk"><input type="checkbox" id="chkSnapNode" checked> 節点スナップ</label>
+          <label class="chk"><input type="checkbox" id="chkSnapGrid" checked> 線グリッドスナップ</label></div>
+      </div><div class="rlabel">グリッド/スナップ</div></div>
     </div>
 
     <div class="rpanel" data-r="struct">
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="story">層</button>
-      </div><div class="rlabel">建物&amp;層（剛床）</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="frameWiz">立体骨組</button>
-      </div><div class="rlabel">モデル生成</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="story" data-ic="story" title="F10">層</button></div><div class="rlabel">建物＆層</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="group" data-ic="group">節点/要素グループの定義</button></div><div class="rlabel">グループ</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="frameWiz" data-ic="wizard">骨組（立体）</button></div><div class="rlabel">モデルウィザード</div></div>
     </div>
 
     <div class="rpanel show" data-r="nodeelem">
-      <div class="rgroup"><div class="ritems grid2">
-        <button class="rbtn sm" data-dlg="nodeAdd" title="Ctrl+Alt+1">節点生成</button>
-        <button class="rbtn sm" data-dlg="nodeMove" title="Ctrl+Alt+3">コピー/移動</button>
-        <button class="rbtn sm" data-dlg="nodeRot">回転</button>
-        <button class="rbtn sm" data-dlg="nodeMir">ミラー</button>
-        <button class="rbtn sm" data-dlg="nodeDiv">分割</button>
-        <button class="rbtn sm" data-dlg="nodeMerge">マージ</button>
-        <button class="rbtn sm" data-dlg="nodeDel">削除</button>
-        <button class="rbtn sm" data-tbl="ntable">節点テーブル</button>
-      </div><div class="rlabel">節点</div></div>
-      <div class="rgroup"><div class="ritems grid2">
-        <button class="rbtn sm" data-dlg="elemAdd" title="Alt+1">要素生成</button>
-        <button class="rbtn sm" data-dlg="extrude" title="Alt+5">押し出し</button>
-        <button class="rbtn sm" data-dlg="elemMove" title="Alt+3">コピー/移動</button>
-        <button class="rbtn sm" data-dlg="elemRot">回転</button>
-        <button class="rbtn sm" data-dlg="elemMir">ミラー</button>
-        <button class="rbtn sm" data-dlg="divide" title="Alt+7">分割</button>
-        <button class="rbtn sm" data-dlg="elemMerge">マージ</button>
-        <button class="rbtn sm" data-dlg="intersect" title="Alt+8">交差点で分割</button>
-        <button class="rbtn sm" data-dlg="elemDel">削除</button>
-        <button class="rbtn sm" data-dlg="elemMod">要素属性変更</button>
-        <button class="rbtn sm" data-tbl="etable">要素テーブル</button>
-      </div><div class="rlabel">要素</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <button class="rbtn sm" data-dlg="renumber">番号の整列</button>
-        <button class="rbtn sm" data-dlg="grid">線グリッド</button>
-      </div><div class="rlabel">番号・グリッド</div></div>
+      <div class="rgroup"><div class="ritems">
+        <div class="rdd"><button class="rb" data-ic="node">生成 ▾</button><div class="ddm"><button data-dlg="nodeAdd">節点生成 (Ctrl+Alt+1)</button><button data-dlg="elemAdd">要素生成 (Alt+1)</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="copy">コピー/移動 ▾</button><div class="ddm"><button data-dlg="nodeMove">節点コピー/移動 (Ctrl+Alt+3)</button><button data-dlg="elemMove">要素コピー/移動 (Alt+3)</button></div></div>
+        <button class="rb" data-dlg="extrude" data-ic="extrude" title="Alt+5">押し出し</button>
+        <div class="rdd"><button class="rb" data-ic="divide">分割 ▾</button><div class="ddm"><button data-dlg="nodeDiv">節点分割 (Ctrl+Alt+7)</button><button data-dlg="divide">要素分割 (Alt+7)</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="merge">マージ ▾</button><div class="ddm"><button data-dlg="nodeMerge">節点マージ (Ctrl+Alt+8)</button><button data-dlg="elemMerge">要素マージ</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="del">削除 ▾</button><div class="ddm"><button data-dlg="nodeDel">節点削除 (Ctrl+Alt+2)</button><button data-dlg="elemDel">要素削除 (Alt+2)</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="rotate">回転 ▾</button><div class="ddm"><button data-dlg="nodeRot">節点回転 (Ctrl+Alt+4)</button><button data-dlg="elemRot">要素回転 (Alt+4)</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="mirror">ミラー ▾</button><div class="ddm"><button data-dlg="nodeMir">節点ミラー (Ctrl+Alt+6)</button><button data-dlg="elemMir">要素ミラー (Alt+6)</button></div></div>
+        <div class="rdd"><button class="rb" data-ic="renum">開始番号 ▾</button><div class="ddm"><button data-dlg="renumber">節点番号の整列／要素番号の整列</button></div></div>
+      </div><div class="rlabel">一般</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-tbl="ntable" data-ic="table" title="Ctrl+Alt+N">節点テーブル</button></div><div class="rlabel">節点詳細</div></div>
+      <div class="rgroup"><div class="ritems">
+        <button class="rb" data-dlg="intersect" data-ic="intersect" title="Alt+8">交差点で要素分割</button>
+        <button class="rb" data-dlg="elemMod" data-ic="modify">要素属性変更</button>
+        <button class="rb" data-tgl="chkAxes" data-ic="axes">要素座標軸チェック</button>
+        <button class="rb" data-tbl="etable" data-ic="table">要素テーブル</button>
+      </div><div class="rlabel">要素詳細</div></div>
     </div>
 
     <div class="rpanel" data-r="prop">
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="material">材料</button>
-        <button class="rbtn" data-dlg="section">断面</button>
-      </div><div class="rlabel">材料/断面</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="material" data-ic="mat">材料</button></div><div class="rlabel">材料</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="section" data-ic="sec">断面</button></div><div class="rlabel">断面</div></div>
     </div>
 
     <div class="rpanel" data-r="bndr">
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="support">支持条件</button>
-        <button class="rbtn" data-dlg="spring">節点バネ支持</button>
-      </div><div class="rlabel">支持</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="release">梁要素の端部結合条件</button>
-      </div><div class="rlabel">端部結合</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="rigid">剛体連結</button>
-        <button class="rbtn" data-dlg="story">剛床（層）</button>
-      </div><div class="rlabel">リンク</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="support" data-ic="support">支持条件</button></div><div class="rlabel">支持</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="spring" data-ic="spring">節点バネ支持</button></div><div class="rlabel">バネ支持</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="rigid" data-ic="link">剛体連結</button></div><div class="rlabel">リンク</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="release" data-ic="release">梁要素の端部結合条件</button></div><div class="rlabel">端部結合</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="story" data-ic="story">剛床（層）</button></div><div class="rlabel">その他</div></div>
     </div>
 
     <div class="rpanel" data-r="load">
+      <div class="rgroup"><div class="ritems"><select id="loadType" disabled><option>静的荷重</option></select></div><div class="rlabel">荷重タイプ</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-dlg="cases" data-ic="case">静的荷重ケース</button></div><div class="rlabel">荷重ケース生成</div></div>
       <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="cases">静的荷重ケース</button>
-      </div><div class="rlabel">荷重ケース生成</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="selfweight">自重</button>
-        <button class="rbtn" data-dlg="nodalLoad">節点荷重</button>
-        <button class="rbtn" data-dlg="beamLoad">梁要素荷重</button>
+        <button class="rb" data-dlg="selfweight" data-ic="selfw">自重</button><button class="rb" data-dlg="nodalLoad" data-ic="nload">節点荷重</button>
+        <div class="rdd"><button class="rb" data-ic="bload">梁要素荷重 ▾</button><div class="ddm"><button data-dlg="beamLoad">要素</button></div></div>
       </div><div class="rlabel">静的荷重</div></div>
       <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="floorType">床荷重タイプの設定</button>
-        <button class="rbtn" data-dlg="floorLoad">床荷重の指定</button>
-      </div><div class="rlabel">床荷重</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button class="rbtn" data-dlg="nodalMass">節点質量</button>
-        <button class="rbtn" data-dlg="loadMass">荷重を質量に変換</button>
+        <div class="rdd"><button class="rb" data-ic="mass">質量 ▾</button><div class="ddm"><button data-dlg="nodalMass">節点質量</button><button data-dlg="loadMass">荷重を質量に変換</button></div></div>
       </div><div class="rlabel">質量</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <div class="rrow"><span class="rtxt">表示する荷重</span><select id="lcSelect"></select></div>
-        <label class="chk"><input type="checkbox" id="chkLoads" checked> 荷重を表示</label>
-        <label class="chk"><input type="checkbox" id="chkLoadVal" checked> 荷重値を表示</label>
-      </div><div class="rlabel">荷重表示</div></div>
       <div class="rgroup"><div class="ritems">
-        <button id="btnLoadTable" class="rbtn">荷重サマリー</button>
-      </div><div class="rlabel">テーブル</div></div>
+        <div class="rdd"><button class="rb" data-ic="floor">床荷重の指定 ▾</button><div class="ddm"><button data-dlg="floorType">床荷重タイプの設定</button><button data-dlg="floorLoad">床荷重の指定</button></div></div>
+      </div><div class="rlabel">応用</div></div>
+      <div class="rgroup"><div class="ritems"><button id="btnLoadTable" class="rb" data-ic="summary">荷重サマリー</button></div><div class="rlabel">荷重テーブル</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <div class="rrow"><span class="rtxt">荷重</span><select id="lcSelect"></select></div>
+        <label class="chk"><input type="checkbox" id="chkLoads" checked> 荷重を表示</label>
+        <label class="chk"><input type="checkbox" id="chkLoadVal" checked> 荷重値</label>
+      </div><div class="rlabel">表示</div></div>
     </div>
 
     <div class="rpanel" data-r="anal">
       <div class="rgroup"><div class="ritems">
-        <button id="btnSolve" class="rbtn big">解析実行</button>
-      </div><div class="rlabel">線形静的（全荷重ケース・組合せ）</div></div>
+        <button class="rb" data-dlg="eigenCtl" data-ic="eigen">固有値解析制御</button>
+      </div><div class="rlabel">解析制御</div></div>
       <div class="rgroup"><div class="ritems">
-        <span class="rtxt">モード数</span><input id="numModes" type="number" value="6" min="1" max="30" style="width:56px">
-        <button id="btnModal" class="rbtn">固有値解析</button>
-        <select id="modeSelect"></select>
-        <label class="chk"><input type="checkbox" id="chkAnimate" checked> アニメ</label>
-      </div><div class="rlabel">固有値（質量は 荷重 → 質量）</div></div>
+        <button id="btnSolve" class="rb big" data-ic="anal" title="F5">解析実行</button>
+        <span class="hidden"><input id="numModes" type="number" value="6"><button id="btnModal">固有値</button></span>
+      </div><div class="rlabel">解析実行</div></div>
     </div>
 
     <div class="rpanel" data-r="result">
       <div class="rgroup"><div class="ritems col">
-        <button class="rbtn" data-dlg="combo">荷重組合せ</button>
         <div class="rrow"><span class="rtxt">荷重</span><select id="lcSelect2"></select></div>
-      </div><div class="rlabel">荷重組合せ</div></div>
+        <button class="rbtn sm" data-dlg="combo">荷重組合せ</button>
+      </div><div class="rlabel">結果タイプ／荷重組合せ</div></div>
       <div class="rgroup"><div class="ritems col">
-        <label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形図</label>
-        <div class="rrow"><span class="rtxt">倍率</span><input id="scale" type="range" min="0" max="500" value="50"><span id="scaleVal">50</span></div>
-        <div class="rrow"><span class="rtxt">コンター</span><select id="dispComp">
-          <option value="DZ" selected>DZ</option><option value="DX">DX</option><option value="DY">DY</option><option value="D">DXYZ</option><option value="">なし</option></select></div>
-      </div><div class="rlabel">変形</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <div class="rrow"><span class="rtxt">梁要素の断面力</span><select id="diagComp">
-          <option value="">なし</option>
-          <option value="My" selected>My（曲げ・強軸）</option>
-          <option value="Mz">Mz（曲げ・弱軸）</option>
-          <option value="Qz">Fz（せん断）</option>
-          <option value="Qy">Fy（せん断）</option>
-          <option value="N">Fx（軸力）</option>
-          <option value="T">Mx（ねじり）</option>
-          <option value="sigma">σ（応力度）</option>
-          <option value="tau">τ（応力度）</option>
-        </select></div>
-        <div class="rrow"><span class="rtxt">倍率</span><input id="diagScale" type="range" min="1" max="200" value="40"><span id="diagScaleVal">40</span></div>
-      </div><div class="rlabel">梁要素の断面力図</div></div>
-      <div class="rgroup"><div class="ritems col">
-        <label class="chk"><input type="checkbox" id="chkDispVal" checked> 変位の値</label>
-        <label class="chk"><input type="checkbox" id="chkDiagVal" checked> 断面力の値</label>
         <div class="rrow"><label class="chk"><input type="checkbox" id="chkReactions" checked> 反力</label><select id="reactComp">
           <option value="FZ" selected>FZ</option><option value="FX">FX</option><option value="FY">FY</option><option value="FXYZ">FXYZ</option>
           <option value="MX">MX</option><option value="MY">MY</option><option value="MZ">MZ</option><option value="all">全成分</option></select></div>
-        <div class="rrow"><span class="rtxt">大きいモデル</span><select id="labelMax">
+        <div class="rrow"><label class="chk"><input type="checkbox" id="chkDeformed" checked> 変形</label><select id="dispComp">
+          <option value="DZ" selected>DZ</option><option value="DX">DX</option><option value="DY">DY</option><option value="D">DXYZ</option><option value="">なし</option></select>
+          <input id="scale" type="range" min="0" max="500" value="50"><span id="scaleVal">50</span></div>
+        <div class="rrow"><span class="rtxt">断面力</span><select id="diagComp">
+          <option value="">なし</option><option value="My" selected>My</option><option value="Mz">Mz</option><option value="Qz">Fz</option>
+          <option value="Qy">Fy</option><option value="N">Fx</option><option value="T">Mx</option><option value="sigma">応力度 σ</option><option value="tau">応力度 τ</option></select>
+          <input id="diagScale" type="range" min="1" max="200" value="40"><span id="diagScaleVal">40</span></div>
+      </div><div class="rlabel">結果表示（反力・変形・断面力・応力度）</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <label class="chk"><input type="checkbox" id="chkDispVal" checked> 変位の値</label>
+        <label class="chk"><input type="checkbox" id="chkDiagVal" checked> 断面力の値</label>
+        <div class="rrow"><span class="rtxt">表示数</span><select id="labelMax">
           <option value="10">上位 10</option><option value="20" selected>上位 20</option><option value="50">上位 50</option><option value="all">全部</option></select></div>
-      </div><div class="rlabel">数値表示</div></div>
+      </div><div class="rlabel">数値</div></div>
+      <div class="rgroup"><div class="ritems col">
+        <div class="rrow"><span class="rtxt">固有モード</span><select id="modeSelect"></select></div>
+        <label class="chk"><input type="checkbox" id="chkAnimate" checked> アニメーション</label>
+      </div><div class="rlabel">ダイナミック</div></div>
+      <div class="rgroup"><div class="ritems"><button id="btnTable" class="rb" data-ic="table">結果テーブル</button></div><div class="rlabel">テーブル</div></div>
+    </div>
+
+    <div class="rpanel" data-r="query">
       <div class="rgroup"><div class="ritems">
-        <button id="btnTable" class="rbtn">結果テーブル</button>
-      </div><div class="rlabel">テーブル</div></div>
+        <button class="rb" data-sm="single" data-ic="query">節点照会</button><button class="rb" data-sm="single" data-ic="query">要素照会</button>
+      </div><div class="rlabel">照会（クリックで右のプロパティに表示）</div></div>
+      <div class="rgroup"><div class="ritems"><button class="rb" data-tbl="loads" data-ic="summary">荷重サマリー</button></div><div class="rlabel">質量/荷重テーブル</div></div>
     </div>
 
     <div class="rpanel" data-r="gennx">
       <div class="rgroup"><div class="ritems">
-        <button id="btnGxRead" class="rbtn">Gen NX から読込</button>
-        <button id="btnGxPush" class="rbtn">Gen NX へ送る</button>
-      </div><div class="rlabel">モデル</div></div>
-      <div class="rgroup"><div class="ritems">
-        <button id="btnGxCompare" class="rbtn">Gen NX の結果と比較</button>
-      </div><div class="rlabel">結果の突き合わせ（Gen NX で解析済みのこと）</div></div>
+        <button id="btnGxRead" class="rb" data-ic="api">Gen NX から読込</button>
+        <button id="btnGxPush" class="rb" data-ic="api">Gen NX へ送る</button>
+        <button id="btnGxCompare" class="rb" data-ic="api">Gen NX の結果と比較</button>
+      </div><div class="rlabel">API（Gen NX 連携）</div></div>
     </div>
   </div>
 
   <!-- 本体 -->
   <div id="main">
     <div id="left" class="pane">
-      <div class="phead ltabs"><button class="ltab sel" data-l="tree">ツリーメニュー</button><button class="ltab" data-l="dlg">入力</button></div>
+      <div class="phead ltabs"><button class="ltab" data-l="menu">メニュー</button><button class="ltab" data-l="tables">テーブル</button><button class="ltab" data-l="groups">グループ</button><button class="ltab sel" data-l="tree">作業</button><button class="ltab" data-l="dlg">入力</button></div>
+      <div id="menuTree" class="hidden"></div><div id="tableTree" class="hidden"></div><div id="groupTree" class="hidden"></div>
       <div id="tree"></div>
       <div id="dlg" class="hidden">
         <div id="dlgTitle" class="dtitle">入力</div>
@@ -255,7 +219,7 @@
           <input id="selIds" type="text" placeholder="番号 例 1to10 15">
           <button id="selNodeBtn" class="sbtn">節点を選択</button><button id="selElemBtn" class="sbtn">要素を選択</button>
           <button id="selClear" class="sbtn">解除</button>
-          <span class="muted">クリック: 選択／Shift+ドラッグ: 窓選択／Esc: 解除</span></span></div>
+          <span class="muted">クリック: 選択／ドラッグ: ウィンドウ（左→右 内側・右→左 交差）／ホイール: ズーム／ホイールドラッグ: 移動／Ctrl+ホイールドラッグ: 回転／右クリック: メニュー</span></span></div>
       <div id="view">
         <div id="labels"></div>
         <div id="selRect" class="hidden"></div>
@@ -290,16 +254,20 @@
 
   <!-- ステータスバー -->
   <div id="statusbar">
-    <span id="status">準備完了</span>
+    <span id="status" class="sbox w1">準備完了</span>
+    <span id="sbHover" class="sbox">—</span>
+    <span id="sbU" class="sbox">U: —</span>
+    <span id="sbG" class="sbox">G: —</span>
+    <span id="sbNE" class="sbox">N: 0, E: 0</span>
     <span id="mode" class="modechip pre">前処理モード</span>
     <span class="grow"></span>
-    <span>力</span><select id="unitF"><option value="kN" selected>kN</option><option value="N">N</option></select>
-    <span>長さ</span><select id="unitL"><option value="mm" selected>mm</option><option value="m">m</option></select>
+    <select id="unitF"><option value="kN" selected>kN</option><option value="N">N</option></select>
+    <select id="unitL"><option value="mm">mm</option><option value="m" selected>m</option></select>
   </div>
 </div>
 
 <script src="/lib/three.min.js"></script>
-<script src="/lib/OrbitControls.js"></script>
+<script src="/controls.js"></script>
 <script src="/app.js"></script>
 <script src="/edit.js"></script>
 </body>

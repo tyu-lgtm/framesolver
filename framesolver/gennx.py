@@ -345,7 +345,11 @@ def _props_from_shape(shape, d):
         return sp.angle(d[0], d[1], d[2])
     if shape == "C":
         return sp.channel(d[0], d[1], d[2], d[3])
-    return sp.from_name(shape, [x for x in d if x] if shape in ("SR", "P", "SB") else d)
+    if shape == "SB":                       # Gen NX の並びは [H（せい）, B（幅）]
+        return sp.rectangle(d[1], d[0])
+    if shape == "T":
+        return sp.tee(d[0], d[1], d[2], d[3])
+    return sp.from_name(shape, [x for x in d if x] if shape in ("SR", "P") else d)
 
 
 def _add_bmld(m, eid, it, fF, fL, report):

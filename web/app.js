@@ -64,14 +64,14 @@ function init() {
   try { const u = JSON.parse(localStorage.getItem("fs_units") || "null"); if (u) { $("unitF").value = u.F; $("unitL").value = u.L; } } catch (e) { /* 既定のまま */ }
   const view = $("view");
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xffffff);
+  scene.background = new THREE.Color(0xeef0f3);
   camera = new THREE.PerspectiveCamera(35, view.clientWidth / view.clientHeight, 1, 1e8);
   camera.up.set(0, 0, 1);
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio || 1);
   renderer.setSize(view.clientWidth, view.clientHeight);
   view.insertBefore(renderer.domElement, view.firstChild);
-  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls = new GenControls(camera, renderer.domElement);
   scene.add(new THREE.AmbientLight(0xffffff, 1));
   raycaster = new THREE.Raycaster(); mouse = new THREE.Vector2();
   for (const k of ["model", "deformed", "diagram", "reactions", "loads", "axes"]) { G[k] = new THREE.Group(); scene.add(G[k]); }
@@ -149,9 +149,11 @@ function nodeP(k) { return V(model.nodes[k]); }
 function setView(kind) {
   const b = bounds(); const c = new THREE.Vector3(); b.getCenter(c);
   const sz = b.getSize(new THREE.Vector3()); const s = sz.length() || 1000;
-  if (kind === "auto") kind = sz.y < 1e-6 * s ? "front" : (sz.x < 1e-6 * s ? "side" : "iso");
+  if (kind === "auto") kind = sz.y < 1e-6 * s ? "front" : (sz.x < 1e-6 * s ? "right" : "iso");
   const d = s * 1.35;
-  const dir = { iso: [0.6, -0.9, 0.55], front: [0, -1, 0.0001], side: [1, 0, 0.0001], top: [0, -0.0001, 1], fit: null }[kind];
+  // Gen NX の視点（アイソメ図は (-0.483, -0.837, 0.259) の位置から見る）
+  const dir = { iso: [-0.483, -0.837, 0.259], front: [0, -1, 0.0001], back: [0, 1, 0.0001], side: [1, 0, 0.0001], right: [1, 0, 0.0001],
+    left: [-1, 0, 0.0001], top: [0, -0.0001, 1], bottom: [0, -0.0001, -1], fit: null }[kind];
   controls.target.copy(c);
   if (dir) camera.position.set(c.x + dir[0] * d, c.y + dir[1] * d, c.z + dir[2] * d);
   else { const v = camera.position.clone().sub(c).normalize(); camera.position.copy(c.clone().addScaledVector(v, d)); }
