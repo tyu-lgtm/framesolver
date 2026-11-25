@@ -53,6 +53,20 @@ def build_mpc(model, order, index, n, fixed):
         rel[sd] = coefs
 
     index_inv = {i: nid for nid, i in index.items()}
+    # Gen NX: 剛床の節点に剛体連結を与え、剛床の自由度（DX・DY・RZ）と重なるとエラー
+    tol0 = model_tol(model)
+    dia = {}
+    for st in model.stories:
+        if st.get("rigid"):
+            for k in _story_nodes(model, st["level"], tol0):
+                dia[k] = st["name"]
+    for lk in model.rigid_links:
+        d = (lk.get("dofs") or "111111").ljust(6, "0")
+        if d[0] == "1" or d[1] == "1" or d[5] == "1":
+            for k in [lk["master"]] + list(lk["slaves"]):
+                if k in dia:
+                    raise ValueError(f"剛体連結（代表 {lk['master']}）の節点 {k} は剛床 {dia[k]} にあり、"
+                                     "DX・DY・RZ が剛床と重なります（Gen NX でもエラー）。剛体連結の自由度を DZ・RX・RY だけにするか、剛床を外してください")
     # 剛体連結
     for lk in model.rigid_links:
         m = lk["master"]

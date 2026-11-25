@@ -194,7 +194,8 @@ class GenNX:
         if rl:
             self.call("POST", "/db/FRLS", {"Assign": rl})
         lcs = list(dict.fromkeys(list(m.load_cases()) + list(getattr(m, "defined_cases", []))))
-        self.call("POST", "/db/STLD", {"Assign": {str(i + 1): {"NAME": lc, "TYPE": "D", "DESC": ""}
+        cd = getattr(m, "case_defs", {}) or {}
+        self.call("POST", "/db/STLD", {"Assign": {str(i + 1): {"NAME": lc, "TYPE": cd.get(lc, {}).get("type", "D"), "DESC": ""}
                                                   for i, lc in enumerate(lcs)}})
         cn = {}
         for (lc, nid), v in m.nodal_loads.items():
@@ -226,7 +227,51 @@ class GenNX:
         if m.selfweight:
             self.call("POST", "/db/BODF", {"Assign": {str(i + 1): {"LCNAME": lc, "GROUP_NAME": "", "FV": list(v)}
                                                       for i, (lc, v) in enumerate(m.selfweight.items())}})
+        self.push_extras(m)
         return {"nodes": len(m.nodes), "elements": len(m.elements), "load_cases": lcs}
+
+    def push_extras(self, m: Model):
+        """層（剛床）・節点バネ・剛体連結・床荷重・荷重組合せ（N, mm）。"""
+        if getattr(m, "springs", None):
+            self.call("POST", "/db/NSPR", {"Assign": {str(k): {"ITEMS": [{"ID": 1, "TYPE": "LINEAR", "GROUP_NAME": "",
+                                                                          "SDR": list(map(float, v)), "F_S": [False] * 6}]}
+                                                      for k, v in m.springs.items()}})
+        if getattr(m, "rigid_links", None):
+            rg = {}
+            for lk in m.rigid_links:
+                it = rg.setdefault(str(lk["master"]), {"ITEMS": []})["ITEMS"]
+                it.append({"ID": len(it) + 1, "GROUP_NAME": "", "DOF": int(lk["dofs"]), "S_NODE": lk["slaves"]})
+            self.call("POST", "/db/RIGD", {"Assign": rg})
+        if getattr(m, "stories", None):
+            st = {}
+            for i, s in enumerate(m.stories):
+                st[str(i + 1)] = {"STORY_NAME": s["name"], "STORY_LEVEL": s["level"], "bFLOOR_DIAPHRAGM": bool(s["rigid"]),
+                                  "WIND_FLOOR_WIDTH_X": 0, "WIND_FLOOR_WIDTH_Y": 0, "WIND_CENTER_X": 0, "WIND_CENTER_Y": 0,
+                                  "WIND_ECCENT_X": 0, "WIND_ECCENT_Y": 0, "SEIS_ACC_ECCENT_X": 0, "SEIS_ACC_ECCENT_Y": 0,
+                                  "SEIS_INHERENT_ECCENT_X": 0, "SEIS_INHERENT_ECCENT_Y": 0,
+                                  "SEIS_TORSIONAL_AMP_FACTOR_X": 1, "SEIS_TORSIONAL_AMP_FACTOR_Y": 1}
+            self.call("POST", "/db/STOR", {"Assign": st})
+        if getattr(m, "floor_types", None):
+            self.call("POST", "/db/FBLD", {"Assign": {str(i + 1): {"NAME": k, "DESC": v.get("desc", ""),
+                                                                   "ITEM": [{"LCNAME": c, "FLOOR_LOAD": q, "OPT_SUB_BEAM_WEIGHT": False}
+                                                                            for c, q in v["items"]]}
+                                                      for i, (k, v) in enumerate(m.floor_types.items())}})
+        if getattr(m, "floor_loads", None):
+            fa = {}
+            for i, f in enumerate(m.floor_loads):
+                d = {"FLOOR_LOAD_TYPE_NAME": f["type"], "FLOOR_DIST_TYPE": int(f["dist"]), "DIR": f.get("dir", "GZ"),
+                     "OPT_PROJECTION": bool(f.get("proj")), "DESC": f.get("desc", ""), "GROUP_NAME": "",
+                     "NODES": f["nodes"], "OPT_EXCLUDE_INNER_ELEM_AREA": bool(f.get("exclude_inner")),
+                     "SUB_BEAM_NUM": 0, "SUB_BEAM_ANGLE": 0, "UNIT_SELF_WIEGHT": 0}
+                if int(f["dist"]) == 1:
+                    d["LOAD_ANGLE"] = f.get("angle", 0.0)
+                fa[str(i + 1)] = d
+            self.call("POST", "/db/FBLA", {"Assign": fa})
+        if m.combos:
+            self.call("POST", "/db/LCOM-GEN", {"Assign": {str(i + 1): {
+                "NAME": k, "ACTIVE": "ACTIVE", "iTYPE": 0, "DESC": "",
+                "vCOMB": [{"ANAL": "CB" if c in m.combos else "ST", "LCNAME": c, "FACTOR": f} for c, f in items]}
+                for i, (k, items) in enumerate(m.combos.items())}})
 
     def save_as(self, path):
         """無題のモデルは保存しないと解析できない（Gen NX が保存ダイアログで止まる）。"""
@@ -235,28 +280,31 @@ class GenNX:
     def analyze(self, save_path=None):
         if save_path:
             self.save_as(save_path)
-        return self.call("POST", "/doc/ANAL", {})
+        r = self.call("POST", "/doc/ANAL", {})
+        if "not allowed" in str(r.get("message", "")).lower():
+            raise GenNXError("Gen NX が解析を受け付けません（モデルのエラー。Gen NX のメッセージウィンドウを確認）")
+        return r
 
     # ================= 結果（Gen NX の結果表 → N, mm） =================
-    def _table(self, ttype, lc):
+    def _table(self, ttype, lc, kind="ST"):
         r = self.call("POST", "/post/TABLE", {"Argument": {
             "TABLE_NAME": "T", "TABLE_TYPE": ttype, "UNIT": {"FORCE": "N", "DIST": "mm"},
-            "STYLES": {"FORMAT": "Fixed", "PLACE": 9}, "LOAD_CASE_NAMES": [lc + "(ST)"]}})
+            "STYLES": {"FORMAT": "Fixed", "PLACE": 9}, "LOAD_CASE_NAMES": [f"{lc}({kind})"]}})
         return r.get("T", {"HEAD": [], "DATA": []})
 
-    def results(self, lc):
+    def results(self, lc, kind="ST"):
         """{'disp': {node: [6]}, 'reactions': {node: [6]}, 'beam': {elem: {'I': [6], 'J': [6], ...}}, 'heads': …}"""
         out = {"disp": {}, "reactions": {}, "beam": {}, "heads": {}}
-        T = self._table("DISPLACEMENTG", lc); out["heads"]["disp"] = T["HEAD"]
+        T = self._table("DISPLACEMENTG", lc, kind); out["heads"]["disp"] = T["HEAD"]
         for r in T["DATA"]:
             out["disp"][int(r[1])] = [float(x) for x in r[3:9]]
-        T = self._table("REACTIONG", lc); out["heads"]["react"] = T["HEAD"]
+        T = self._table("REACTIONG", lc, kind); out["heads"]["react"] = T["HEAD"]
         for r in T["DATA"]:
             try:
                 out["reactions"][int(r[1])] = [float(x) for x in r[3:9]]
             except ValueError:
                 pass      # 合計行など
-        T = self._table("BEAMFORCE", lc); out["heads"]["beam"] = T["HEAD"]
+        T = self._table("BEAMFORCE", lc, kind); out["heads"]["beam"] = T["HEAD"]
         for r in T["DATA"]:
             part = str(r[3]).split("[")[0]
             out["beam"].setdefault(int(r[1]), {})[part] = [float(x) for x in r[4:10]]
