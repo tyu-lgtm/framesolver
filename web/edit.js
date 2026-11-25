@@ -1212,3 +1212,42 @@ applyModel = function (r) {                              // eslint-disable-line 
 };
 const _selChanged0 = selChanged;
 selChanged = function () { _selChanged0(); $("sbNE").textContent = `N: ${sel.nodes.size}, E: ${sel.elems.size}`; };  // eslint-disable-line no-func-assign
+
+// =====================================================================
+// デスクトップアプリ（pywebview）: Windows のファイル選択画面、ソフトの更新（開いたまま修正を反映）
+// =====================================================================
+const desk = () => (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
+async function softUpdate() {
+  const api = desk();
+  // 作業中のモデルを引き継ぐ（元に戻すの履歴は消える）
+  const content = await (await fetch("/api/export")).text();
+  sessionStorage.setItem("fs_carry", JSON.stringify({ content, path: model.path || "", units: U() }));
+  if (api && await api.is_dev()) { status("ソフトを更新中…"); await api.restart(); }
+  location.reload();
+}
+window.addEventListener("load", async () => {
+  $("btnUpdate").onclick = softUpdate;
+  const carry = sessionStorage.getItem("fs_carry");
+  if (carry) {
+    sessionStorage.removeItem("fs_carry");
+    const c = JSON.parse(carry);
+    setTimeout(async () => { try { const r = await post("/api/open_content", { content: c.content, path: c.path });
+      applyModel.seen = false; applyModel(r); onModelLoaded(); msg("ソフトを更新しました（モデルは引き継ぎ。元に戻すの履歴は消えます）", "ok"); }
+      catch (e) { msg("モデルの引き継ぎに失敗: " + e.message, "e"); } }, 400);
+  }
+});
+document.addEventListener("keydown", ev => { if (ev.key === "F5") { ev.preventDefault(); softUpdate(); } }, true);
+// ファイル選択画面（デスクトップアプリのとき「参照...」を出す）
+DLG.fileOpen.build = (function (orig) { return function (b) { const r = orig(b);
+  if (desk()) { F("path").insertAdjacentHTML("afterend", `<button class="sb" id="f_browse">参照...</button>`);
+    F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) { F("path").value = p; loadModel("/api/open", { path: p }); } }; }
+  return r; }; })(DLG.fileOpen.build);
+DLG.fileSave.build = (function (orig) { return function (b) { const r = orig(b);
+  if (desk()) { F("path").insertAdjacentHTML("afterend", `<button class="sb" id="f_browse">参照...</button>`);
+    F("browse").onclick = async () => { const cur = val("path"); const i = Math.max(cur.lastIndexOf("\\"), cur.lastIndexOf("/"));
+      const p = await desk().pick_save(cur.slice(i + 1) || "無題.fsj", i > 0 ? cur.slice(0, i) : ""); if (p) F("path").value = p.toLowerCase().endsWith(".fsj") ? p : p + ".fsj"; }; }
+  return r; }; })(DLG.fileSave.build);
+DLG.fileImport.build = (function (orig) { return function (b) { const r = orig(b);
+  if (desk()) { F("path").insertAdjacentHTML("afterend", `<button class="sb" id="f_browse">参照...</button>`);
+    F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) F("path").value = p; }; }
+  return r; }; })(DLG.fileImport.build);

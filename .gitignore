@@ -8,3 +8,5 @@ venv/
 Thumbs.db
 *.mgt
 !web/**
+build/
+dist/

@@ -16,8 +16,11 @@ from .solver import solve
 from .modal import modal
 from .diagrams import member_diagrams
 
-WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
-WEB = os.path.abspath(WEB)
+import sys as _sys
+if getattr(_sys, "frozen", False):          # PyInstaller の .exe（web フォルダを同梱）
+    WEB = os.path.join(getattr(_sys, "_MEIPASS", os.path.dirname(_sys.executable)), "web")
+else:
+    WEB = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"))
 
 LOCK = threading.RLock()
 STATE = {"model": None, "name": "(未読込)", "report": None, "results": None, "path": None, "hist": None}
@@ -380,7 +383,7 @@ def make_handler():
                         _set_model(P.load(path), path)
                     return self._geo()
                 if p == "/api/open_content":
-                    _set_model(P.from_dict(json.loads(body["content"])), None)
+                    _set_model(P.from_dict(json.loads(body["content"])), body.get("path") or None)
                     return self._geo()
                 if p == "/api/save":
                     path = (body.get("path") or STATE.get("path") or "").strip().strip('"')

@@ -148,3 +148,10 @@ Gen NX と同じく「剛床の節点に剛体連結（DX・DY・RZ が重なる
 - 選択: 属性別選択（タイプ・材料・断面・層 床/+上部/+下部/+両方・支持・端部結合・グループ）、平面で選択、反転、前の選択、Ctrl+Shift+A
 - グループ、線グリッド（作業面 Z）とグリッドスナップ（要素生成・節点生成をクリックで）
 - ショートカット: Ctrl+Alt+1 節点生成、Alt+1 要素生成、Ctrl+Alt+3 / Alt+3 コピー/移動、Alt+5 押し出し、Alt+7 分割、Alt+8 交差点で分割、F10 層
+
+## デスクトップアプリ（専用ウィンドウ）
+- 最新版: デスクトップの「framesolver（最新版）」（`pythonw launcher.py`）。ソースから起動するので、
+  ファイル → 「ソフトの更新」（F5）で、開いたまま修正を反映（作業中のモデルは引き継ぐ。元に戻すの履歴は消える）
+- 固定版: デスクトップの「framesolver（固定版）」（`dist\framesolver\framesolver.exe`、Python なしで動く）。
+  作り直し: `python -m PyInstaller --noconfirm --windowed --name framesolver --icon assets/framesolver.ico --add-data "web;web" --collect-submodules framesolver --exclude-module matplotlib --exclude-module tkinter --distpath dist --workpath build launcher.py`
+- どちらも計算サーバーを別プロセス（127.0.0.1 の空きポート）で動かし、画面は WebView2。保存・開くは Windows のファイル選択画面
