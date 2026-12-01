@@ -204,3 +204,9 @@ table.et td[contenteditable]:focus { background: #fff3c4; }
 .ltabs { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .ltab { flex: none; }
 #btabs { flex: none; }
+
+#rubberSvg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+#rubberSvg line { stroke: #d4202c; stroke-width: 1.5; stroke-dasharray: 6 4; }
+#rubberSvg rect.snap { fill: none; stroke: #2563eb; stroke-width: 1.5; }
+#rubberSvg rect.snap.n { stroke: #16a34a; }
+#rubberSvg text { font-size: 11px; fill: #1f2937; paint-order: stroke; stroke: #fff; stroke-width: 3px; }

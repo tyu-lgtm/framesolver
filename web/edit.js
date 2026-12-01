@@ -1020,6 +1020,7 @@ const IC = {
   pan: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>', zoom: '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
   rot: '<path d="M4 12a8 8 0 0 1 14-5"/><path d="M18 3v4h-4"/><path d="M20 12a8 8 0 0 1-14 5"/><path d="M6 21v-4h4"/>', select: '<path d="M5 3l12 8-5 1 3 7-2 1-3-7-4 4z" fill="currentColor"/>',
   deselect: '<path d="M5 3l12 8-5 1 3 7-2 1-3-7-4 4z"/><path d="M15 3l6 6M21 3l-6 6"/>', grid: '<path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18"/>',
+  open: '<path d="M3 7h7l2 2h9v10H3z"/>',
   query: '<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/><text x="7.5" y="13.5" font-size="8" fill="currentColor" stroke="none">?</text>', api: '<path d="M8 8 4 12l4 4M16 8l4 4-4 4M14 5l-4 14"/>',
 };
 function icon(n) { return `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${IC[n] || ""}</svg>`; }
@@ -1301,4 +1302,171 @@ window.addEventListener("load", () => {
     if (LAY.bhide) LAY.bhide = false; else if (LAY.bh > ch * 0.45) LAY.bh = LAY.bhSmall || 190; else { LAY.bhSmall = LAY.bh; LAY.bh = Math.round(ch * 0.6); }
     applyLayout(); };
   window.addEventListener("resize", applyLayout);
+});
+
+// =====================================================================
+// マウスで描く（Gen NX と同じ: 作業面＋点グリッド・線グリッド、節点・要素中点・グリッドへのスナップ、描きかけの線の表示）
+// =====================================================================
+const DEF_GRID = { xs: [], ys: [], z: 0, on: true, plane: "XY", pdx: 1000, pdy: 1000, pon: true };
+function wgrid() { return Object.assign({}, DEF_GRID, model.grid || {}); }
+function to3(g, u, v) { return g.plane === "XZ" ? [u, g.z, v] : g.plane === "YZ" ? [g.z, u, v] : [u, v, g.z]; }
+function planeNormal(g) { return g.plane === "XZ" ? new THREE.Vector3(0, 1, 0) : g.plane === "YZ" ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1); }
+function uvOf(g, p) { return g.plane === "XZ" ? [p.x, p.z] : g.plane === "YZ" ? [p.y, p.z] : [p.x, p.y]; }
+function rayPlane(mx, my, g) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2((mx / r.width) * 2 - 1, -(my / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const pl = new THREE.Plane(planeNormal(g), -g.z); const hit = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(pl, hit) ? hit : null;
+}
+function gridExtent(g) {           // 点グリッドを描く範囲（モデルの範囲＋余白、作業面上）
+  const b = bounds(); const pad = Math.max(g.pdx || 1000, (g.pdy || 1000)) * 3;
+  const [u0, v0] = uvOf(g, b.min), [u1, v1] = uvOf(g, b.max);
+  return [Math.min(u0, u1) - pad, Math.min(v0, v1) - pad, Math.max(u0, u1) + pad, Math.max(v0, v1) + pad];
+}
+let snapMid = true;
+// 画面の点 (mx, my) をスナップ: 節点 → 要素の中点 → 線グリッドの交点 → 点グリッド → 作業面上の点
+function snapAt(mx, my) {
+  const g = wgrid(); const tol = 10;
+  let best = null, bd = tol;
+  for (const k in model.nodes) { const s = screenOf(k); if (s[2] > 1) continue; const d = Math.hypot(s[0] - mx, s[1] - my); if (d < bd) { bd = d; best = { type: "節点", node: +k, p: model.nodes[k].slice() }; } }
+  if (best) return best;
+  if (snapMid && $("chkSnapNode") && $("chkSnapNode").checked) {
+    const r = renderer.domElement.getBoundingClientRect();
+    for (const e of model.elements) { const m = nodeP(e.n1).lerp(nodeP(e.n2), 0.5); const q = m.clone().project(camera); if (q.z > 1) continue;
+      const d = Math.hypot((q.x + 1) / 2 * r.width - mx, (1 - q.y) / 2 * r.height - my); if (d < bd) { bd = d; best = { type: "要素中点", p: m.toArray(), elem: e.id }; } }
+    if (best) return best;
+  }
+  if (g.on !== false && g.xs.length && g.ys.length && (!$("chkSnapGrid") || $("chkSnapGrid").checked)) {
+    const r = renderer.domElement.getBoundingClientRect();
+    for (const u of g.xs) for (const v of g.ys) { const P = to3(g, u, v); const q = V(P).project(camera); if (q.z > 1) continue;
+      const d = Math.hypot((q.x + 1) / 2 * r.width - mx, (1 - q.y) / 2 * r.height - my); if (d < bd) { bd = d; best = { type: "線グリッド", p: P }; } }
+    if (best) return best;
+  }
+  const hit = rayPlane(mx, my, g); if (!hit) return null;
+  let [u, v] = uvOf(g, hit);
+  if (g.pon && g.pdx > 0) { u = Math.round(u / g.pdx) * g.pdx; v = Math.round(v / (g.pdy || g.pdx)) * (g.pdy || g.pdx); return { type: "点グリッド", p: to3(g, u, v) }; }
+  return { type: "作業面", p: to3(g, u, v) };
+}
+// 描きかけの線（ラバーバンド）とスナップの印
+function drawRubber(mx, my) {
+  let svg = $("rubberSvg"); if (!svg) { svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.id = "rubberSvg"; $("view").appendChild(svg); }
+  if (!pickMode || !pickMode.fnPoint) { svg.innerHTML = ""; return; }
+  const s = snapAt(mx, my); if (!s) { svg.innerHTML = ""; return; }
+  const r = renderer.domElement.getBoundingClientRect(); const q = V(s.p).project(camera); const sx = (q.x + 1) / 2 * r.width, sy = (1 - q.y) / 2 * r.height;
+  let h = `<rect x="${sx - 5}" y="${sy - 5}" width="10" height="10" class="snap ${s.type === "節点" ? "n" : ""}"/>`;
+  const f = v => nf(Number(cL(v).toFixed(4)));
+  let txt = `${s.type} (${s.p.map(f).join(", ")})`;
+  if (pickMode.anchor) { const a = V(pickMode.anchor).project(camera); const ax = (a.x + 1) / 2 * r.width, ay = (1 - a.y) / 2 * r.height;
+    h = `<line x1="${ax}" y1="${ay}" x2="${sx}" y2="${sy}"/>` + h;
+    const L = Math.hypot(s.p[0] - pickMode.anchor[0], s.p[1] - pickMode.anchor[1], s.p[2] - pickMode.anchor[2]); txt += `　長さ ${f(L)} ${uL()}`; }
+  h += `<text x="${sx + 9}" y="${sy - 8}">${esc(txt)}</text>`;
+  svg.innerHTML = h;
+}
+onEmptyClick = function (ev) {                          // eslint-disable-line no-func-assign
+  if (!pickMode || !pickMode.fnPoint) return;
+  const r = renderer.domElement.getBoundingClientRect(); const s = snapAt(ev.clientX - r.left, ev.clientY - r.top);
+  if (!s) return;
+  if (s.type === "節点" && pickMode.fn) pickMode.fn(s.node); else pickMode.fnPoint(s.p.slice());
+};
+const _onPick1 = onPick;
+onPick = function (ud, ev) {                            // eslint-disable-line no-func-assign
+  if (pickMode && !ud.node) { if (pickMode.fnPoint) onEmptyClick(ev); return true; }   // 描画中は要素の上でもスナップ
+  return _onPick1(ud, ev);
+};
+gridPoints = function () { const g = wgrid(); if (g.on === false || !g.xs.length || !g.ys.length) return [];   // eslint-disable-line no-func-assign
+  const out = []; for (const u of g.xs) for (const v of g.ys) out.push(to3(g, u, v)); return out; };
+drawExtras = function () {                              // eslint-disable-line no-func-assign
+  _drawExtras0();
+  const g = wgrid(); const show = model.grid || (pickMode && pickMode.fnPoint);
+  if (!show || g.on === false) return;
+  const GB = new SegBatch();
+  if (g.xs.length && g.ys.length) {
+    const u0 = Math.min(...g.xs), u1 = Math.max(...g.xs), v0 = Math.min(...g.ys), v1 = Math.max(...g.ys);
+    for (const u of g.xs) GB.seg(V(to3(g, u, v0)), V(to3(g, u, v1)), 0x94a3b8);
+    for (const v of g.ys) GB.seg(V(to3(g, u0, v)), V(to3(g, u1, v)), 0x94a3b8);
+  }
+  GB.flush(G.extra, 0.7);
+  if (g.pon && g.pdx > 0) {                             // 点グリッド（多すぎるときは間引いて表示）
+    let [a0, b0, a1, b1] = gridExtent(g); let du = g.pdx, dv = g.pdy || g.pdx;
+    while (((a1 - a0) / du) * ((b1 - b0) / dv) > 40000) { du *= 2; dv *= 2; }
+    const pos = [], col = [];
+    for (let u = Math.ceil(a0 / du) * du; u <= a1; u += du) for (let v = Math.ceil(b0 / dv) * dv; v <= b1; v += dv) { pos.push(...to3(g, u, v)); col.push(0.55, 0.6, 0.68); }
+    if (pos.length) G.extra.add(pointsObj(pos, col, 2));
+  }
+};
+extraLabels = function () {                             // eslint-disable-line no-func-assign
+  _extraLabels0();
+  const g = wgrid(); if (!model.grid || g.on === false || !g.xs.length || !g.ys.length) return;
+  const v0 = Math.min(...g.ys), u0 = Math.min(...g.xs);
+  g.xs.forEach((u, i) => addLabel(V(to3(g, u, v0)), `X${i + 1}`, "lb-grid"));
+  g.ys.forEach((v, i) => addLabel(V(to3(g, u0, v)), `${g.plane === "XY" ? "Y" : "Z"}${i + 1}`, "lb-grid"));
+};
+
+// 作業面・グリッドのダイアログ（Gen NX: 表示 > グリッド/スナップ、構造 > UCS の平面）
+DLG.grid = { title: "作業面・グリッド", keep: true, build(b) {
+  const g = wgrid(); const L = uL();
+  const toSp = a => { if (!a.length) return ""; return a.slice(1).map((v, i) => nf(cL(v - a[i]))).join(", "); };
+  b.innerHTML = fs("作業面（UCS の平面）", fr("平面", selH("plane", [["XY", "X-Y 平面（伏図）"], ["XZ", "X-Z 平面（立面）"], ["YZ", "Y-Z 平面（立面）"]], g.plane))
+      + fr("位置", inp("z", nf(cL(g.z)), L)) + `<div class="btnrow"><button id="f_zpick">節点をクリックして位置を合わせる</button></div>`
+      + `<div class="hint">X-Y は高さ Z、X-Z は Y の値、Y-Z は X の値。階ごと・通りごとに切り替えて描きます。</div>`)
+    + fs("点グリッド", chk("pon", "点グリッドを表示・スナップ", g.pon) + fr("間隔 u, v", `<input id="f_pdx" class="n" value="${nf(cL(g.pdx))}"><input id="f_pdy" class="n" value="${nf(cL(g.pdy))}"><span class="u">${L}</span>`))
+    + fs("線グリッド（通り芯）", fr("原点 u, v", `<input id="f_ox" class="n" value="${nf(cL(g.xs[0] || 0))}"><input id="f_oy" class="n" value="${nf(cL(g.ys[0] || 0))}"><span class="u">${L}</span>`)
+      + fr("u 方向の間隔", inp("xs", toSp(g.xs), L)) + fr("v 方向の間隔", inp("ys", toSp(g.ys), L))
+      + `<div class="hint">「反復回数@間隔」（例 3@6, 8）。交点は優先してスナップします。</div>`)
+    + chk("on", "グリッドを使う", g.on !== false);
+  F("zpick").onclick = () => setPick("位置を合わせる節点をクリック", k => { const i = { XY: 2, XZ: 1, YZ: 0 }[val("plane")]; F("z").value = nf(cL(model.nodes[k][i])); setPick(null); });
+  return { apply: wrap(async () => {
+    const acc = (o, t) => { if (!String(t).trim()) return []; const out = [o]; for (const d of parseSpacing(t)) out.push(out[out.length - 1] + d); return out; };
+    await cmd("grid_set", { plane: val("plane"), z: toL(num("z")), pon: F("pon").checked, pdx: toL(num("pdx", 1)), pdy: toL(num("pdy", 1)),
+      xs: acc(num("ox"), val("xs")).map(toL), ys: acc(num("oy"), val("ys")).map(toL), on: F("on").checked });
+    openDlg("grid"); }) };
+} };
+
+// 要素生成（クリック）: 作業面上をクリックしていくと連続して梁を描く。描きかけの線と長さを表示
+DLG.elemAdd.build = (function (orig) { return function (b) {
+  const r = orig(b);
+  b.insertAdjacentHTML("afterbegin", `<div class="hint" style="background:#fff7d6;padding:4px 6px;border:1px solid #e0b100">「モデル上で…クリック」を押すと、作業面（構造 > 作業面・グリッド）の上で、節点・要素の中点・グリッドにスナップしながら連続して描けます。Esc で終了。</div>`);
+  F("click").onclick = () => { let last = null;
+    const go = async (p) => {
+      if (last === null) { last = p; pickMode.anchor = p; requestRender(); return; }
+      if (Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) < 1e-6) return;
+      const ok = await cmd("elem_add", { type: val("type"), mat: +val("mat"), sec: +val("sec"), angle: num("ang"), coords: [[last, p]] });
+      if (ok) { last = p; setPick("続けて次の点をクリック（Esc で終了）", nodeFn, ptFn); pickMode.anchor = p; } };
+    const nodeFn = k => go(model.nodes[k].slice()), ptFn = p => go(p);
+    setPick("要素の始点をクリック（節点・要素の中点・グリッドにスナップ）", nodeFn, ptFn); drawExtras(); };
+  return r; }; })(DLG.elemAdd.build);
+
+// 外部ファイル読み込み（AutoCAD DXF）
+DLG.dxf = { title: "外部ファイル読み込み（AutoCAD DXF）", build(b) {
+  let content = null, path = "";
+  b.innerHTML = fs("DXF ファイル（ASCII）", `<input id="f_file" type="file" accept=".dxf">` + (desk() ? ` <button class="sb" id="f_browse">参照...</button>` : "") + `<div id="f_info" class="hint">IJCAD・AutoCAD・Rhino で書き出した DXF の線（LINE・ポリライン・ブロック）を部材にします。</div>`)
+    + fs("読み込む画層", `<div id="f_layers" class="lst"></div>`)
+    + fs("単位・位置", fr("尺度", inp("scale", "", "mm/単位（空欄=ファイルの単位）")) + fr("移動 dx, dy, dz", `<input id="f_ox" class="n" value="0"><input id="f_oy" class="n" value="0"><input id="f_oz" class="n" value="0"><span class="u">${uL()}</span>`))
+    + fs("要素", fr("タイプ", selH("type", TYPES, "BEAM")) + fr("材料", selH("mat", matOpts(), firstKey(model.materials))) + fr("断面", selH("sec", secOpts(), firstKey(model.sections)))
+      + chk("isect", "交差点で要素分割", true));
+  const show = async (body) => {
+    try { const r = await post("/api/dxf_layers", body);
+      F("info").innerHTML = `線 ${r.count} 本、ファイルの単位 → ${r.units} mm/単位、範囲 (${r.min.map(v => nf(+v.toFixed(3))).join(", ")}) 〜 (${r.max.map(v => nf(+v.toFixed(3))).join(", ")})`;
+      F("layers").innerHTML = `<table>${Object.entries(r.layers).map(([k, n]) => `<tr><td><label><input type="checkbox" value="${esc(k)}" checked> ${esc(k)}</label></td><td>${n} 本</td></tr>`).join("")}</table>`;
+    } catch (e) { alert(e.message); } };
+  F("file").onchange = async () => { const f = F("file").files[0]; if (!f) return; const buf = await f.arrayBuffer();
+    let t; try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { t = new TextDecoder("shift_jis").decode(buf); }
+    content = t; path = ""; show({ content }); };
+  if (F("browse")) F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) { path = p; content = null; show({ path }); } };
+  return { applyLabel: "読み込み", apply: wrap(async () => {
+    if (!content && !path) throw new Error("DXF ファイルを選んでください");
+    const layers = [...F("layers").querySelectorAll("input:checked")].map(i => i.value);
+    await cmd("dxf_import", { content: content || undefined, path: path || undefined, layers, scale: num("scale", 0), dx: toL(num("ox")), dy: toL(num("oy")), dz: toL(num("oz")),
+      type: val("type"), mat: +val("mat"), sec: +val("sec"), intersect: F("isect").checked });
+    setView("iso"); }) };
+} };
+
+window.addEventListener("load", () => {
+  const cv = renderer.domElement;
+  cv.addEventListener("pointermove", ev => { if (pickMode && pickMode.fnPoint) { const r = cv.getBoundingClientRect(); drawRubber(ev.clientX - r.left, ev.clientY - r.top); } });
+  // setPick を閉じたらラバーバンドも消す
+  const sp = setPick; setPick = function (h, fn, fp) { sp(h, fn, fp); if (!fp) { const s = $("rubberSvg"); if (s) s.innerHTML = ""; } drawExtras(); };  // eslint-disable-line no-func-assign
+  const m = document.querySelector(".fmenu .ddm"); if (m) m.insertAdjacentHTML("beforeend", `<button data-dlg="dxf">外部ファイル読み込み（AutoCAD DXF）</button>`);
+  const b = m && m.querySelector('[data-dlg="dxf"]'); if (b) b.onclick = () => { closeMenus(); openDlg("dxf"); };
 });

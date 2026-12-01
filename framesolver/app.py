@@ -382,6 +382,13 @@ def make_handler():
                     else:
                         _set_model(P.load(path), path)
                     return self._geo()
+                if p == "/api/dxf_layers":
+                    from . import dxf
+                    d = dxf.parse(body.get("content") or body["path"])
+                    import numpy as np
+                    pts_ = np.array([q for s_ in d["segments"] for q in s_[:2]]) if d["segments"] else np.zeros((1, 3))
+                    return self._send(200, {"layers": d["layers"], "units": d["units"], "count": len(d["segments"]),
+                                            "min": pts_.min(0).tolist(), "max": pts_.max(0).tolist()})
                 if p == "/api/open_content":
                     _set_model(P.from_dict(json.loads(body["content"])), body.get("path") or None)
                     return self._geo()

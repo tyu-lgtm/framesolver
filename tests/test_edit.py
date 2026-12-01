@@ -126,4 +126,22 @@ P.apply(m, "node_add", {"coords": [[9000, 0, 0]]})
 P.apply(m, "node_delete", {"ids": list(m.nodes), "free_only": True})
 check(len(m.nodes) == 2, "節点削除（自由節点のみ）")
 
+# DXF 読み込み（m 単位、ポリライン・ブロック挿入・交差で分割、画層の選択）
+DXF = "\n".join([
+    "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "6", "0", "ENDSEC",
+    "0", "SECTION", "2", "BLOCKS", "0", "BLOCK", "2", "BAY", "10", "0", "20", "0", "30", "0",
+    "0", "LINE", "8", "B", "10", "0", "20", "0", "30", "0", "11", "6", "21", "0", "31", "0", "0", "ENDBLK", "0", "ENDSEC",
+    "0", "SECTION", "2", "ENTITIES",
+    "0", "LWPOLYLINE", "8", "B", "90", "2", "70", "0", "38", "4", "10", "0", "20", "0", "10", "6", "20", "0",
+    "0", "INSERT", "8", "B", "2", "BAY", "10", "0", "20", "8", "30", "4",
+    "0", "LINE", "8", "X", "10", "3", "20", "-1", "30", "4", "11", "3", "21", "1", "31", "4",
+    "0", "ENDSEC", "0", "EOF", ""])
+m = base()
+P.apply(m, "dxf_import", {"content": DXF, "mat": 1, "sec": 1})
+check(at(m, 6000, 8000, 4000) is not None and at(m, 3000, 0, 4000) is not None and len(m.elements) == 5,
+      "DXF 読み込み（m→mm、ポリライン・ブロック挿入・交差で分割）")
+m2 = base()
+P.apply(m2, "dxf_import", {"content": DXF, "mat": 1, "sec": 1, "layers": ["X"]})
+check(len(m2.elements) == 1, "DXF 画層の選択")
+
 print(f"\n全 {ok} 項目 OK。")

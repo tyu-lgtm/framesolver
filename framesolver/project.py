@@ -1385,10 +1385,49 @@ def c_group_set(m, a):
 
 
 def c_grid_set(m, a):
-    """線グリッド（X・Y の位置、作業面の Z）。モデルと一緒に保存する。"""
-    m.grid = {"xs": [float(x) for x in a.get("xs", [])], "ys": [float(y) for y in a.get("ys", [])],
-              "z": float(a.get("z", 0.0)), "on": bool(a.get("on", True))}
-    return f"線グリッド: X {len(m.grid['xs'])} 本 × Y {len(m.grid['ys'])} 本（作業面 Z={m.grid['z']:g}）"
+    """作業面とグリッド（Gen NX の UCS の平面＋点グリッド・線グリッド）。モデルと一緒に保存する。
+    plane: XY（高さ z）/ XZ（y = z の値）/ YZ（x = z の値）。xs・ys は作業面の u・v 方向の線グリッド位置、
+    pdx・pdy は点グリッドの間隔（0 で点グリッドなし）。"""
+    g = dict(getattr(m, "grid", None) or {})
+    g.update({"xs": [float(x) for x in a.get("xs", g.get("xs", []))], "ys": [float(y) for y in a.get("ys", g.get("ys", []))],
+              "z": float(a.get("z", g.get("z", 0.0))), "on": bool(a.get("on", g.get("on", True))),
+              "plane": a.get("plane", g.get("plane", "XY")), "pdx": float(a.get("pdx", g.get("pdx", 1000.0)) or 0),
+              "pdy": float(a.get("pdy", g.get("pdy", a.get("pdx", g.get("pdx", 1000.0)))) or 0),
+              "pon": bool(a.get("pon", g.get("pon", True)))})
+    m.grid = g
+    nm = {"XY": "X-Y 平面 Z", "XZ": "X-Z 平面 Y", "YZ": "Y-Z 平面 X"}[g["plane"]]
+    return (f"作業面: {nm}={g['z']:g}　点グリッド {g['pdx']:g}×{g['pdy']:g}" if g["pon"] else f"作業面: {nm}={g['z']:g}") +         (f"　線グリッド {len(g['xs'])}×{len(g['ys'])} 本" if g["xs"] else "")
+
+
+def c_dxf_import(m, a):
+    """DXF の線から節点・要素を作る（Gen NX「外部ファイル読み込み > AutoCAD DXF」）。"""
+    from . import dxf
+    src = a.get("content") or a.get("path")
+    if not src:
+        raise ValueError("DXF ファイルを指定してください")
+    d = dxf.parse(src)
+    f = float(a.get("scale") or 0) or d["units"]
+    layers = set(a.get("layers") or d["layers"].keys())
+    _check_ms(m, a["mat"], a["sec"])
+    off = np.array([a.get("dx", 0), a.get("dy", 0), a.get("dz", 0)], float)
+    tol = max(_tol(m), float(a.get("tol") or 1.0))
+    made, skipped, new_e = 0, 0, []
+    for p1, p2, ly in d["segments"]:
+        if ly not in layers:
+            continue
+        q1 = np.array(p1) * f + off; q2 = np.array(p2) * f + off
+        if np.linalg.norm(q2 - q1) <= tol:
+            skipped += 1; continue
+        k1, _ = _node_at(m, q1, tol); k2, _ = _node_at(m, q2, tol)
+        eid = _add_elem(m, k1, k2, a["mat"], a["sec"], a.get("type", "BEAM"), a.get("angle", 0))
+        if eid:
+            made += 1; new_e.append(eid)
+        else:
+            skipped += 1
+    msg = f"DXF 読み込み: 要素 {made} 個（単位 ×{f:g} mm、重複・長さ 0 の {skipped} 本は作らず）"
+    if a.get("intersect", True) and new_e:
+        msg += "、" + c_elem_intersect(m, {"ids": new_e, "tol": tol})
+    return msg
 
 
 COMMANDS.update({
@@ -1398,5 +1437,5 @@ COMMANDS.update({
     "elem_divide": c_elem_divide2, "node_divide": c_node_divide, "node_merge": c_node_merge,
     "elem_merge": c_elem_merge, "elem_intersect": c_elem_intersect, "renumber": c_renumber,
     "node_delete": c_node_delete2, "node_edit": c_node_edit, "elem_edit": c_elem_edit,
-    "group_set": c_group_set, "grid_set": c_grid_set,
+    "group_set": c_group_set, "grid_set": c_grid_set, "dxf_import": c_dxf_import,
 })
