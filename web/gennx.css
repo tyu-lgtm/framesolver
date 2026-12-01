@@ -124,3 +124,9 @@ table.gst td { padding: 3px 12px 3px 2px; } table.gst td:last-child { text-align
 #bottom { background: #e9ebef; }
 #statusbar { background: #d5d9de; border-top: 1px solid #c3c8ce; }
 .split { background: #d3d7dc; }
+
+/* 画面の文字・リボンの大きさ（ステータスバーの倍率。3D のモデルビューは変えない） */
+:root { --uz: 1; }
+#app { grid-template-rows: calc(30px * var(--uz)) calc(34px * var(--uz)) calc(112px * var(--uz)) calc(36px * var(--uz)) minmax(0, 1fr) calc(26px * var(--uz)); }
+#titlebar, #menubar, #ribbon, #qbar, #left, #right, #statusbar, #btabs, #bbody, #viewtabs, .gfmenu, #osnapbar, #cmdbar { zoom: var(--uz); }
+#uiZoom { font-size: 11.5px; padding: 1px 2px; }

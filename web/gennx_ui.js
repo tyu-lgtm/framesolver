@@ -4,6 +4,10 @@
  */
 "use strict";
 const GXS = Object.assign({ hidden: false, shrink: false, persp: false, nodes: true }, JSON.parse(localStorage.getItem("fs_gxview") || "{}"));
+const UZ = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--uz")) || 1;
+function gxSetZoom(z) { z = Math.max(0.6, Math.min(2.5, +z || 1)); document.documentElement.style.setProperty("--uz", z); localStorage.setItem("fs_uizoom", z);
+  const s = $("uiZoom"); if (s) { if (![...s.options].some(o => +o.value === z)) s.add(new Option(Math.round(z * 100) + "%", z)); s.value = String(z); }
+  if (typeof applyLayout === "function") applyLayout(); if (typeof onResize === "function") onResize(); }
 const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes }));
 
 // ================= リボン・ツールバーの動作 =================
@@ -333,7 +337,7 @@ window.addEventListener("load", () => {
     e.stopPropagation(); const w = b.parentElement; const dd = w.querySelector(".gdd");
     if (b.classList.contains("dis")) return;
     if (dd) { const was = dd.classList.contains("open"); gxCloseDD(); if (was) return; dd.classList.add("open"); b.classList.add("open");
-      const r = b.getBoundingClientRect(); dd.style.left = Math.min(r.left, window.innerWidth - dd.offsetWidth - 4) + "px"; dd.style.top = r.bottom + "px"; return; }
+      const r = b.getBoundingClientRect(); const z = UZ(); dd.style.left = Math.min(r.left, window.innerWidth - dd.offsetWidth * z - 4) / z + "px"; dd.style.top = r.bottom / z + "px"; return; }
     gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
   document.querySelectorAll(".gdi").forEach(b => b.onclick = e => { e.stopPropagation(); if (b.classList.contains("dis")) return; gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
   document.querySelectorAll(".qb").forEach(b => b.onclick = () => gxRun(b.dataset.a, b.dataset.l));
@@ -346,7 +350,14 @@ window.addEventListener("load", () => {
     .map(x => x === "-" ? "<hr>" : `<button data-a="${x[1]}" data-l="${x[0]}">${x[0]}</button>`).join("");
   document.body.appendChild(fm);
   fm.querySelectorAll("button").forEach(b => b.onclick = () => { gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
-  $("gHam").onclick = e => { e.stopPropagation(); const was = fm.classList.contains("open"); gxCloseDD(); if (was) return; const r = $("gHam").getBoundingClientRect(); fm.style.left = r.left + "px"; fm.style.top = r.bottom + "px"; fm.classList.add("open"); };
+  $("gHam").onclick = e => { e.stopPropagation(); const was = fm.classList.contains("open"); gxCloseDD(); if (was) return; const r = $("gHam").getBoundingClientRect(); const z = UZ(); fm.style.left = r.left / z + "px"; fm.style.top = r.bottom / z + "px"; fm.classList.add("open"); };
+  // 画面の大きさ（ステータスバー。Gen NX の右下の % と同じ位置）・Ctrl+Shift+＋／－
+  $("unitF").insertAdjacentHTML("beforebegin", `<span class="uzl" title="リボン・文字の大きさ">画面</span><select id="uiZoom" title="リボン・文字の大きさ（Ctrl+Shift+＋／－）">${[0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map(v => `<option value="${v}">${Math.round(v * 100)}%</option>`).join("")}</select>`);
+  $("uiZoom").onchange = () => gxSetZoom($("uiZoom").value);
+  gxSetZoom(localStorage.getItem("fs_uizoom") || 1);
+  document.addEventListener("keydown", ev => { if (!(ev.ctrlKey && ev.shiftKey)) return; const st = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]; const i = st.findIndex(v => v >= UZ() - 1e-6);
+    if (ev.key === "+" || ev.key === ";" || ev.code === "Equal" || ev.code === "NumpadAdd") { ev.preventDefault(); gxSetZoom(st[Math.min(st.length - 1, i + 1)]); }
+    if (ev.key === "-" || ev.key === "_" || ev.code === "Minus" || ev.code === "NumpadSubtract") { ev.preventDefault(); gxSetZoom(st[Math.max(0, i - 1)]); } });
   // 番号で選択（Gen NX のツールバーの「選択された節点／要素の数」の欄）
   for (const [id, kind] of [["qN", "n"], ["qE", "e"]]) $(id).onkeydown = ev => { if (ev.key !== "Enter") return; ev.preventDefault();
     const ids = parseIds($(id).value); pushSel(); if (kind === "n") ids.filter(k => model.nodes[k]).forEach(k => sel.nodes.add(k));

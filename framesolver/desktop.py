@@ -20,8 +20,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _free_port():
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
-    return p
+    # 画面の設定（倍率・スナップ・単位など）はポートごとに保存されるので、決まった番号を優先する。
+    # 最新版 8771、固定版 8772。使用中（2 つ目を開いた等）なら空いている番号。
+    pref = 8772 if getattr(sys, "frozen", False) else 8771
+    for p in (pref, 0):
+        s = socket.socket()
+        try:
+            s.bind(("127.0.0.1", p)); return s.getsockname()[1]
+        except OSError:
+            continue
+        finally:
+            s.close()
+    return 0
 
 
 def _wait(port, timeout=30):

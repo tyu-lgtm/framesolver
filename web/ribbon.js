@@ -273,5 +273,7 @@
   oldRib.after(qb);
 
   // ---- 画像が無い（Gen NX が入っていない）ときは自作の線画 ----
-  document.addEventListener("error", e => { const t = e.target; if (t.tagName === "IMG" && t.classList.contains("gi") && !t.dataset.fb) { t.dataset.fb = 1; t.classList.add("fb"); t.removeAttribute("src"); } }, true);
+  document.addEventListener("error", e => { const t = e.target; if (t.tagName !== "IMG" || !t.classList.contains("gi") || t.dataset.fb) return;
+    if (!t.dataset.retry) { t.dataset.retry = 1; const s = t.getAttribute("src"); setTimeout(() => { t.src = s + (s.includes("?") ? "&" : "?") + "r=1"; }, 600); return; }   // 一瞬の失敗は読み直す
+    t.dataset.fb = 1; t.classList.add("fb"); t.removeAttribute("src"); }, true);
 })();
