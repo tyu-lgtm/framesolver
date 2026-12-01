@@ -53,14 +53,21 @@ def member_diagrams(model, lc, n=11, result=None):
             loads.setdefault(eid, []).extend((bl, fac) for bl in lst)
     out = {}
     Emax = max((mt.E for mt in model.materials.values()), default=1.0)
+    offc = getattr(model, "_offc", {}) or {}
     for e in model.elements.values():
         if e.id not in res.member_forces:
+            continue
+        if e.id in offc and offc[e.id]["o"].kind == "local":
+            out[e.id] = _offset_diagram(model, e, res, offc[e.id], [(bl, fac) for bl, fac in loads.get(e.id, [])], n)
             continue
         truss = e.type in ("TRUSS", "TENSTR", "COMPTR")
         # ダミー材（E が最大の 1/1000 未満）: 部材途中の変形は意味を持たないので直線で表す
         dummy = model.materials[e.mat].E < 1e-3 * Emax
         fi, _ = res.member_forces[e.id]
         x, y, z, L = local_axes(model.nodes[e.n1], model.nodes[e.n2], e.angle)
+        x0g = 0.0
+        if e.id in offc:                         # 全体座標系の剛域: 剛域端どうしの間の要素
+            x, y, z, L = offc[e.id]["axes"]; x0g = float(np.dot(offc[e.id]["o"].gi, x))
         pts, segs = [], []
         for bl, fac in loads.get(e.id, []):
             p_, s_ = load_pieces(bl, x, y, z, L)
@@ -146,7 +153,7 @@ def member_diagrams(model, lc, n=11, result=None):
         defo = np.outer(u, x) + np.outer(v, y) + np.outer(w, z)
 
         out[e.id] = {
-            "x": xs.tolist(), "L": L,
+            "x": (xs + x0g).tolist(), "L": L, "xr": [x0g, x0g + L],
             "N": N.tolist(), "Qy": Qy.tolist(), "Qz": Qz.tolist(),
             "T": T.tolist(), "My": My.tolist(), "Mz": Mz.tolist(),
             "sigma": sig.tolist(), "tau": tau.tolist(),
@@ -156,3 +163,73 @@ def member_diagrams(model, lc, n=11, result=None):
             "truss": truss, "dummy": bool(dummy),
         }
     return out
+
+
+def _offset_diagram(model, e, res, oc, loads, n):
+    """剛域付き（要素座標系・剛域の考慮）の断面力。出力は剛域端（o）から反対の剛域端まで（Gen NX と同じ位置）。
+    x は節点 i からの距離。曲げ・せん断は面ごとに出力位置から、軸・ねじりは節点から。"""
+    from .core import load_pieces, seg_gauss
+    o = oc["o"]; x, y, z, L = oc["axes"]
+    fi, _ = res.member_forces[e.id]
+    pts, segs = [], []
+    for bl, fac in loads:
+        p_, s_ = load_pieces(bl, x, y, z, L)
+        pts += [(a, P * fac) for a, P in p_]
+        segs += [(s1, s2, q1 * fac, q2 * fac) for s1, s2, q1, q2 in s_]
+
+    def acc(lo, hi, xv, comp):
+        """区間 (lo, hi) の荷重のうち xv より手前の分: (合力, xv まわりのモーメント)。分布は厳密に積分。"""
+        Fq = Mq = 0.0
+        for a, P in pts:
+            if lo < a < min(xv, hi):
+                Fq += P[comp]; Mq += P[comp] * (xv - a)
+        for s1, s2, q1, q2 in segs:
+            t1, t2 = max(s1, lo), min(s2, hi, xv)
+            if t2 <= t1:
+                continue
+            qa = q1 + (q2 - q1) * (t1 - s1) / (s2 - s1); qb = q1 + (q2 - q1) * (t2 - s1) / (s2 - s1)
+            for xi, dP in seg_gauss(t1, t2, qa, qb):
+                Fq += dP[comp]; Mq += dP[comp] * (xv - xi)
+        return Fq, Mq
+
+    def at(xv):
+        """位置 xv の (N, Qy, Qz, My, Mz)。"""
+        n_ = -(fi[0] + acc(-1.0, L + 1.0, xv, 0)[0])
+        Fq, Mq = acc(o.oy[0], L - o.oy[1], xv, 1)
+        qy = -(fi[1] + Fq); mz = -fi[5] + fi[1] * (xv - o.oy[0]) + Mq
+        Fq, Mq = acc(o.oz[0], L - o.oz[1], xv, 2)
+        qz = -(fi[2] + Fq); my = fi[4] + fi[2] * (xv - o.oz[0]) + Mq
+        return n_, qy, qz, my, mz
+
+    # Gen NX の結果表の位置（I・1/4・2/4・3/4・J）は成分ごとに、その面の剛域端から（x-y 面: Qy・Mz、x-z 面: Qz・My）
+    yr, zr = (o.oy[0], L - o.oy[1]), (o.oz[0], L - o.oz[1])
+    rows = {}
+    for nm, f in (("I", 0), ("1/4", .25), ("2/4", .5), ("3/4", .75), ("J", 1)):
+        xy, xz = yr[0] + f * (yr[1] - yr[0]), zr[0] + f * (zr[1] - zr[0])
+        ny, qy, _, _, mz = at(xy); nz, _, qz, my, _ = at(xz)
+        rows[nm] = [nz, qy, qz, -fi[3], my, mz]
+    a0, a1 = max(yr[0], zr[0]), min(yr[1], zr[1])      # 図は両方の面の剛域端の内側だけ（Gen NX と同じく剛域内は描かない）
+    xs = np.unique(np.round(np.concatenate([np.linspace(a0, a1, n), np.linspace(*yr, 5), np.linspace(*zr, 5)]
+                                           + [[a] for a, _ in pts if a0 < a < a1]), 9))
+    N = np.zeros(len(xs)); Qy = np.zeros(len(xs)); Qz = np.zeros(len(xs)); My = np.zeros(len(xs)); Mz = np.zeros(len(xs))
+    for k, xv in enumerate(xs):
+        N[k], Qy[k], Qz[k], My[k], Mz[k] = at(xv)
+    T = np.full_like(xs, -fi[3])
+    sec = model.sections[e.sec]
+    sig = np.abs(N) / sec.A + (np.abs(Mz) / sec.Zz if sec.Zz else 0) + (np.abs(My) / sec.Zy if sec.Zy else 0)
+    tau = np.sqrt(Qy ** 2 + Qz ** 2) / (sec.Asy if sec.Asy else sec.A)
+    # 変形（表示用）: 節点の変位から 3 次補間（剛域の中の形は近似）
+    R = np.vstack([x, y, z])
+    di, dj = np.asarray(res.disp[e.n1], float), np.asarray(res.disp[e.n2], float)
+    ui, ri, uj, rj = R @ di[:3], R @ di[3:], R @ dj[:3], R @ dj[3:]
+    N1, N2, N3, N4 = _hermite(xs, L); s = xs / L
+    u = ui[0] * (1 - s) + uj[0] * s
+    v = N1 * ui[1] + N2 * ri[2] + N3 * uj[1] + N4 * rj[2]
+    w = N1 * ui[2] - N2 * ri[1] + N3 * uj[2] - N4 * rj[1]
+    defo = np.outer(u, x) + np.outer(v, y) + np.outer(w, z)
+    return {"x": xs.tolist(), "L": L, "xr": [float(zr[0]), float(zr[1])], "xry": [float(yr[0]), float(yr[1])],
+            "rows": {k: list(map(float, v)) for k, v in rows.items()},
+            "N": N.tolist(), "Qy": Qy.tolist(), "Qz": Qz.tolist(), "T": T.tolist(), "My": My.tolist(), "Mz": Mz.tolist(),
+            "sigma": sig.tolist(), "tau": tau.tolist(), "defo": defo.tolist(),
+            "axisY": list(map(float, y)), "axisZ": list(map(float, z)), "has_stress": bool(sec.Zy or sec.Zz),
+            "truss": False, "dummy": False}

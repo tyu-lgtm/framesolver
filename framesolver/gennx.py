@@ -126,6 +126,21 @@ class GenNX:
                 ri, rj = [c == "1" for c in fi], [c == "1" for c in fj]
                 e.release_i = ri if any(ri) else None
                 e.release_j = rj if any(rj) else None
+        # 剛域（梁要素の端部剛域設定・剛域の考慮）
+        m.offsets = {}
+        for eid, r in self.table("OFFS").items():
+            if int(eid) not in m.elements:
+                continue
+            for it in r.get("ITEMS", []):
+                if str(it.get("TYPE", "")).upper() == "GLOBAL":
+                    m.offsets[int(eid)] = {"type": "GLOBAL", "i": [it.get(k, 0) * fL for k in ("RGDXi", "RGDYi", "RGDZi")],
+                                           "j": [it.get(k, 0) * fL for k in ("RGDXj", "RGDYj", "RGDZj")]}
+                else:
+                    m.offsets[int(eid)] = {"type": "ELEMENT", "i": [it.get(k, 0) * fL for k in ("RGDYi", "RGDZi")],
+                                           "j": [it.get(k, 0) * fL for k in ("RGDYj", "RGDZj")]}
+        pz = next(iter(self.table("PZEF").values()), None)
+        if pz:
+            m.panel_zone = {"on": bool(pz.get("OPT_OFFSET")), "factor": float(pz.get("OFFS_FACTOR", 1.0)), "output": int(pz.get("OUTPUT_POSITION", 1))}
         # 荷重ケース・荷重
         m.defined_cases = [v.get("NAME") for _, v in sorted(self.table("STLD").items(), key=lambda kv: int(kv[0]))]
         for nid, v in self.table("CNLD").items():
@@ -231,7 +246,20 @@ class GenNX:
         return {"nodes": len(m.nodes), "elements": len(m.elements), "load_cases": lcs}
 
     def push_extras(self, m: Model):
-        """層（剛床）・節点バネ・剛体連結・床荷重・荷重組合せ（N, mm）。"""
+        """層（剛床）・節点バネ・剛体連結・剛域・床荷重・荷重組合せ（N, mm）。"""
+        if getattr(m, "offsets", None):
+            od = {}
+            for eid, o in m.offsets.items():
+                if str(o["type"]).upper() == "GLOBAL":
+                    it = {"TYPE": "GLOBAL", **dict(zip(("RGDXi", "RGDYi", "RGDZi"), o["i"])), **dict(zip(("RGDXj", "RGDYj", "RGDZj"), o["j"]))}
+                else:
+                    it = {"TYPE": "ELEMENT", **dict(zip(("RGDYi", "RGDZi"), o["i"])), **dict(zip(("RGDYj", "RGDZj"), o["j"]))}
+                od[str(eid)] = {"ITEMS": [dict(ID=1, GROUP_NAME="", **it)]}
+            self.call("POST", "/db/OFFS", {"Assign": od})
+        pz = getattr(m, "panel_zone", None) or {}
+        if pz.get("on"):
+            body = {"Assign": {"1": {"OPT_OFFSET": True, "OFFS_FACTOR": pz.get("factor", 1.0), "OUTPUT_POSITION": pz.get("output", 1)}}}
+            self.call("PUT" if self.table("PZEF") else "POST", "/db/PZEF", body)
         if getattr(m, "springs", None):
             self.call("POST", "/db/NSPR", {"Assign": {str(k): {"ITEMS": [{"ID": 1, "TYPE": "LINEAR", "GROUP_NAME": "",
                                                                           "SDR": list(map(float, v)), "F_S": [False] * 6}]}

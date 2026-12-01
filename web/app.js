@@ -590,15 +590,19 @@ function renderTable() {
   } else if (tab === "force") {
     const rows = []; let k = 0;
     for (const eid in stat.diagrams) { const d = stat.diagrams[eid]; const n = d.x.length - 1;
-      const parts = [["I[" + elemNode(eid, 0) + "]", 0], ["1/4", qi(d, 0.25)], ["2/4", qi(d, 0.5)], ["3/4", qi(d, 0.75)], ["J[" + elemNode(eid, 1) + "]", n]];
-      for (const [nm, i] of parts) rows.push(`<tr><td>${eid}</td><td class="l">${lc}</td><td class="l">${nm}</td><td>${fmt(cF(d.N[i]), dF())}</td><td>${fmt(cF(d.Qy[i]), dF())}</td><td>${fmt(cF(d.Qz[i]), dF())}</td><td>${fmt(cM(d.T[i]), dF())}</td><td>${fmt(cM(d.My[i]), dF())}</td><td>${fmt(cM(d.Mz[i]), dF())}</td></tr>`);
+      const parts = [["I[" + elemNode(eid, 0) + "]", 0, "I"], ["1/4", qi(d, 0.25), "1/4"], ["2/4", qi(d, 0.5), "2/4"], ["3/4", qi(d, 0.75), "3/4"], ["J[" + elemNode(eid, 1) + "]", n, "J"]];
+      for (const [nm, i, key] of parts) {
+        // 剛域付きは Gen NX と同じ位置（成分ごとに剛域端・正味長さの 1/4 点）の値
+        const v = d.rows ? d.rows[key] : [d.N[i], d.Qy[i], d.Qz[i], d.T[i], d.My[i], d.Mz[i]];
+        rows.push(`<tr><td>${eid}</td><td class="l">${lc}</td><td class="l">${nm}</td><td>${fmt(cF(v[0]), dF())}</td><td>${fmt(cF(v[1]), dF())}</td><td>${fmt(cF(v[2]), dF())}</td><td>${fmt(cM(v[3]), dF())}</td><td>${fmt(cM(v[4]), dF())}</td><td>${fmt(cM(v[5]), dF())}</td></tr>`); }
       if (++k >= 2000) break; }
     b.innerHTML = tbl(["要素", "荷重", "位置", `軸力 (${uF()})`, `せん断力-y (${uF()})`, `せん断力-z (${uF()})`, `ねじり (${uM()})`, `モーメント-y (${uM()})`, `モーメント-z (${uM()})`], rows,
       "符号: 軸力 引張+、モーメント-y + で局所 -z 側（梁の下端）引張、せん断力-z = d(モーメント-y)/dx。Gen NX との符号の一致は「Gen NX 比較」で確認。");
   }
 }
 function elemNode(eid, j) { const e = model.elements.find(x => String(x.id) === String(eid)); return e ? (j ? e.n2 : e.n1) : ""; }
-function qi(d, s) { let best = 0; d.x.forEach((x, i) => { if (Math.abs(x - s * d.L) < Math.abs(d.x[best] - s * d.L)) best = i; }); return best; }
+function qi(d, s) { const a = d.xr ? d.xr[0] : 0, b = d.xr ? d.xr[1] : d.L, t = a + s * (b - a);
+  let best = 0; d.x.forEach((x, i) => { if (Math.abs(x - t) < Math.abs(d.x[best] - t)) best = i; }); return best; }
 
 function loadTable() {
   if (!model.loads) return "<div class='note'>荷重データがありません。</div>";
@@ -641,8 +645,8 @@ function cmpTable() {
   let worst = 0;
   for (const eid in gx.beam) { const d = stat.diagrams[eid]; if (!d) continue;
     for (const [nm, q] of [["I", 0], ["1/4", 0.25], ["2/4", 0.5], ["3/4", 0.75], ["J", 1]]) {
-      const g = gx.beam[eid][nm]; const i = at(d, q); if (!g || i < 0) continue;
-      const a = [d.N[i], d.Qy[i], d.Qz[i], d.T[i], d.My[i], d.Mz[i]];
+      const g = gx.beam[eid][nm]; const i = d.rows ? 0 : at(d, q); if (!g || i < 0) continue;
+      const a = d.rows ? d.rows[nm] : [d.N[i], d.Qy[i], d.Qz[i], d.T[i], d.My[i], d.Mz[i]];
       [0, 2, 4, 5].forEach(c => { if (Math.abs(a[c] - g[c]) > 1e-6) worst = Math.max(worst, rel(a[c], g[c])); });
       rows.push(`<tr><td>${eid}</td><td class="l">${nm}</td>${cell(a[0], g[0], cF, dF())}${cell(a[2], g[2], cF, dF())}${cell(a[4], g[4], cM, dF())}${cell(a[5], g[5], cM, dF())}</tr>`); } }
   h += "<br>" + tbl(["要素", "位置", "軸力 自作", "Gen NX", "差", "せん断-z 自作", "Gen NX", "差", "曲げ-y 自作", "Gen NX", "差", "曲げ-z 自作", "Gen NX", "差"], rows);

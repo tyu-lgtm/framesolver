@@ -150,7 +150,7 @@ function gxClip() { const d = camera.position.distanceTo(controls.target); const
 const CMD_CAT = {
   節点: [["nodeAdd", "節点生成"], ["nodeDel", "節点削除"], ["nodeMove", "節点コピー/移動"], ["nodeRot", "節点回転"], ["nodeMir", "節点ミラー"], ["nodeDiv", "節点分割"], ["nodeMerge", "節点マージ"], ["renumber", "番号の整列"]],
   要素: [["elemAdd", "要素生成"], ["elemDel", "要素削除"], ["elemMove", "要素コピー/移動"], ["extrude", "押し出し"], ["elemRot", "要素回転"], ["elemMir", "要素ミラー"], ["divide", "要素分割"], ["elemMerge", "要素マージ"], ["intersect", "交差点で要素分割"], ["elemMod", "要素属性変更"]],
-  境界: [["support", "支持条件"], ["spring", "節点バネ支持"], ["release", "梁要素の端部結合条件"], ["rigid", "剛体連結"]],
+  境界: [["support", "支持条件"], ["spring", "節点バネ支持"], ["release", "梁要素の端部結合条件"], ["offset", "梁要素の端部剛域設定"], ["rigid", "剛体連結"]],
   質量: [["nodalMass", "節点質量"], ["loadMass", "荷重を質量に変換"]],
   荷重: [["selfweight", "自重"], ["nodalLoad", "節点荷重"], ["beamLoad", "梁要素荷重"], ["floorLoad", "床荷重の指定"]],
 };
@@ -310,6 +310,37 @@ Object.assign(DLG, {
     F("gr").onclick = () => $("btnGxRead").click(); F("gp").onclick = () => $("btnGxPush").click(); F("gc").onclick = () => $("btnGxCompare").click();
     return {}; } },
 });
+// ---- 梁要素の端部剛域設定・剛域の考慮（Gen NX と同じ項目。計算は Gen NX と一致を確認済み: tests/test_offset.py） ----
+Object.assign(DLG, {
+  offset: { title: "梁要素の端部剛域設定", keep: true, build(b) {
+    const L = uL(); const o0 = (() => { const k = [...sel.elems][0]; return k && model.offsets ? model.offsets[String(k)] : null; })();
+    const t0 = o0 ? o0.type : "ELEMENT"; const v = (a, i) => (a && a[i] !== undefined) ? nf(cL(a[i])) : 0;
+    b.innerHTML = fs("対象", idsField("e")) + gfs("オプション", radios("mode", [["set", "追加／置換"], ["delete", "削除"]], "set"))
+      + gfs("剛域の座標系", radios("ot", [["ELEMENT", "要素座標系"], ["GLOBAL", "全体座標系"]], t0))
+      + `<div id="f_oe">${gfs("i 端", `<div class="grow2"><label>RGDYi（x-y 面）</label><input id="f_eyi" class="num" value="${o0 && t0 === "ELEMENT" ? v(o0.i, 0) : 0}"><span class="u">${L}</span></div><div class="grow2"><label>RGDZi（x-z 面）</label><input id="f_ezi" class="num" value="${o0 && t0 === "ELEMENT" ? v(o0.i, 1) : 0}"><span class="u">${L}</span></div>`)
+        + gfs("j 端", `<div class="grow2"><label>RGDYj（x-y 面）</label><input id="f_eyj" class="num" value="${o0 && t0 === "ELEMENT" ? v(o0.j, 0) : 0}"><span class="u">${L}</span></div><div class="grow2"><label>RGDZj（x-z 面）</label><input id="f_ezj" class="num" value="${o0 && t0 === "ELEMENT" ? v(o0.j, 1) : 0}"><span class="u">${L}</span></div>`)}</div>`
+      + `<div id="f_og">${gfs("i 端（節点 → 剛域端のベクトル）", ["X", "Y", "Z"].map((c, i) => `<div class="grow2"><label>RGD${c}i</label><input id="f_g${c}i" class="num" value="${o0 && t0 === "GLOBAL" ? v(o0.i, i) : 0}"><span class="u">${L}</span></div>`).join(""))
+        + gfs("j 端", ["X", "Y", "Z"].map((c, i) => `<div class="grow2"><label>RGD${c}j</label><input id="f_g${c}j" class="num" value="${o0 && t0 === "GLOBAL" ? v(o0.j, i) : 0}"><span class="u">${L}</span></div>`).join(""))}</div>`
+      + `<div class="ghint">要素座標系: 面ごとの剛域長（x-y 面 = Mz・Qy、x-z 面 = My・Qz。軸・ねじりは節点間の全長）。剛域内の荷重は節点へ直接伝わり、断面力は剛域端で出ます。<br>全体座標系: 節点から剛域端へのベクトル。要素は剛域端どうしの間に作り直されます。<br>入力済み: ${Object.keys(model.offsets || {}).length} 要素</div>`;
+    const sw = () => { const g = radioVal("ot") === "GLOBAL"; F("oe").style.display = g ? "none" : ""; F("og").style.display = g ? "" : "none"; };
+    document.querySelectorAll("input[name=f_ot]").forEach(r => r.onchange = sw); sw();
+    return { onSel: syncIds("e"), apply: wrap(async () => {
+      const g = radioVal("ot") === "GLOBAL";
+      const i = g ? ["X", "Y", "Z"].map(c => toL(num(`g${c}i`))) : [toL(num("eyi")), toL(num("ezi"))];
+      const j = g ? ["X", "Y", "Z"].map(c => toL(num(`g${c}j`))) : [toL(num("eyj")), toL(num("ezj"))];
+      await cmd("offset_set", { ids: ids("e"), type: radioVal("ot"), i, j, mode: radioVal("mode") }); }) };
+  } },
+  panelZone: { title: "剛域の考慮", build(b) {
+    const pz = model.panel_zone || { on: false, factor: 1, output: 1 };
+    b.innerHTML = gfs("", radios("on", [["1", "剛域長を自動計算"], ["0", "考慮しない"]], pz.on ? "1" : "0"))
+      + gfs("剛域長の自動計算", `<div class="grow2"><label>剛域率 :</label><input id="f_zf" class="num" value="${pz.factor}"></div>`
+        + `<div class="glab">断面力の出力位置 :</div>` + radios("out", [["1", "剛域端（パネル面）"], ["2", "剛域率を考慮した位置"]], String(pz.output)))
+      + `<div class="ghint">柱（全体 Z に平行な梁要素）は柱頭だけ、取り付く梁のせいの 1/2（方向で cos²θ・sin²θ に分ける）。梁は両端、柱の寸法の 1/2（Depth·cos²θ/2 + Width·sin²θ/2）。剛性はその長さ × 剛域率。<br>`
+        + `Gen NX で解いて確かめた扱い（マニュアルの柱の式には 1/2 が無いが、実際は 1/2）。直接入力（梁要素の端部剛域設定）がある要素はそちらが優先。<br>`
+        + `SS7 の RC 規定（面から 0.25D 入った所）は、剛域率ではなく直接入力で入れてください。</div>`;
+    return { apply: wrap(() => cmd("panel_zone_set", { on: radioVal("on") === "1", factor: num("zf", 1), output: +radioVal("out") })) };
+  } },
+});
 DLG.nodeAdd = { title: "節点生成", keep: true, build: gxNodeAddBuild };
 DLG.elemAdd = { title: "要素生成", keep: true, build: gxElemAddBuild };
 
@@ -393,6 +424,15 @@ window.addEventListener("load", () => {
         for (let i = 0; i < a.length; i += 6) for (let k = 0; k < 3; k++) { const p = a[i + k], q = a[i + 3 + k]; a[i + k] = p + (q - p) * 0.1; a[i + 3 + k] = q - (q - p) * 0.1; }
         lines.geometry.attributes.position.needsUpdate = true; }
       if (GXS.hidden) { gxLights(); const s = gxSolids(); if (s) { G.model.add(s); if (lines) { lines.material.transparent = true; lines.material.opacity = 0.3; } } }
+      // 剛域（直接入力）: 節点から剛域端までを太い赤紫で（Gen NX の剛域表示に相当。剛域の考慮の自動計算分は描かない）
+      const RB = new SegBatch();
+      for (const [k, o] of Object.entries(model.offsets || {})) {
+        const e = elemMap()[k]; if (!e) continue; const p1 = nodeP(e.n1), p2 = nodeP(e.n2);
+        if (o.type === "GLOBAL") { RB.seg(p1, p1.clone().add(V(o.i)), 0xc026d3); RB.seg(p2, p2.clone().add(V(o.j)), 0xc026d3); continue; }
+        const dir = p2.clone().sub(p1).normalize(); const a = Math.max(...o.i), bb = Math.max(...o.j);
+        if (a > 0) RB.seg(p1, p1.clone().addScaledVector(dir, a), 0xc026d3); if (bb > 0) RB.seg(p2, p2.clone().addScaledVector(dir, -bb), 0xc026d3);
+      }
+      const ro = RB.flush(G.model); if (ro) ro.material.linewidth = 3;
     }); };
   for (const nm of ["drawLoads", "drawDeformed", "drawDiagram", "drawReactions", "buildOverlay"]) { const f = window[nm]; if (typeof f === "function") window[nm] = function (...a) { return gxWithActive(() => f(...a)); }; }
   if (typeof pickElemAt === "function") { const pe = pickElemAt; pickElemAt = function (...a) { return gxWithActive(() => pe(...a)); }; }   // eslint-disable-line no-func-assign

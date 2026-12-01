@@ -78,6 +78,8 @@ def to_dict(m: Model):
         "grid": copy.deepcopy(getattr(m, "grid", None)),
         "load_mass": {"items": [list(t) for t in m.load_mass.get("items", [])],
                       "dirs": list(m.load_mass.get("dirs", [True, True, False]))},
+        "offsets": {str(k): copy.deepcopy(v) for k, v in (getattr(m, "offsets", {}) or {}).items()},
+        "panel_zone": copy.deepcopy(getattr(m, "panel_zone", None) or {"on": False, "factor": 1.0, "output": 1}),
     }
 
 
@@ -124,6 +126,8 @@ def from_dict(d) -> Model:
     m.grid = copy.deepcopy(d.get("grid"))
     lm = d.get("load_mass") or {}
     m.load_mass = {"items": [tuple(t) for t in lm.get("items", [])], "dirs": lm.get("dirs", [True, True, False])}
+    m.offsets = {int(k): copy.deepcopy(v) for k, v in (d.get("offsets") or {}).items()}
+    m.panel_zone = copy.deepcopy(d.get("panel_zone") or {"on": False, "factor": 1.0, "output": 1})
     m.invalidate()
     return m
 
@@ -145,7 +149,8 @@ def adopt(m: Model) -> Model:
     for attr, val in (("springs", {}), ("rigid_links", []), ("stories", []), ("floor_types", {}),
                       ("floor_loads", []), ("case_defs", {}), ("combo_types", {}), ("material_names", {}),
                       ("section_names", {}), ("section_shapes", {}), ("selfweight_mass", True),
-                      ("load_mass", {"items": [], "dirs": [True, True, False]})):
+                      ("load_mass", {"items": [], "dirs": [True, True, False]}), ("offsets", {}),
+                      ("panel_zone", {"on": False, "factor": 1.0, "output": 1})):
         if not hasattr(m, attr) or getattr(m, attr) is None:
             setattr(m, attr, copy.deepcopy(val))
     if not m.case_defs:
@@ -686,6 +691,39 @@ def c_release_set(m, a):
     return f"梁要素の端部結合条件: 要素 {len(ids)} 個"
 
 
+def c_offset_set(m, a):
+    """梁要素の端部剛域設定（Gen NX の Beam End Offsets）。type=ELEMENT: i/j=[Ry, Rz]、GLOBAL: i/j=[dx, dy, dz]（N, mm）。"""
+    ids = [int(i) for i in a["ids"]]
+    if not hasattr(m, "offsets") or m.offsets is None:
+        m.offsets = {}
+    n = 0
+    for eid in ids:
+        e = m.elements.get(eid)
+        if e is None:
+            continue
+        if a.get("mode") == "delete":
+            n += m.offsets.pop(eid, None) is not None; continue
+        if e.type != "BEAM":
+            continue                                   # Gen NX と同じく梁要素だけ
+        t = str(a.get("type", "ELEMENT")).upper()
+        k = 3 if t == "GLOBAL" else 2
+        i = [float(v) for v in (a.get("i") or [0] * k)][:k]; j = [float(v) for v in (a.get("j") or [0] * k)][:k]
+        if not any(i) and not any(j):
+            m.offsets.pop(eid, None); continue
+        if t == "ELEMENT" and min(i + j) < 0:
+            raise ValueError("要素座標系の剛域長は 0 以上")
+        m.offsets[eid] = {"type": t, "i": i, "j": j}; n += 1
+    return f"梁要素の端部剛域設定{'（削除）' if a.get('mode') == 'delete' else ''}: 要素 {n} 個"
+
+
+def c_panel_zone_set(m, a):
+    """剛域の考慮（Gen NX の Panel Zone Effects）。"""
+    m.panel_zone = {"on": bool(a.get("on")), "factor": float(a.get("factor", 1.0)), "output": int(a.get("output", 1))}
+    if not 0 <= m.panel_zone["factor"] <= 1:
+        raise ValueError("剛域率は 0〜1")
+    return "剛域の考慮: " + (f"自動計算（剛域率 {m.panel_zone['factor']:g}、出力位置 {'剛域端' if m.panel_zone['output'] == 1 else '剛域率を考慮した位置'}）" if m.panel_zone["on"] else "考慮しない")
+
+
 def c_rigid_link_add(m, a):
     master = int(a["master"]); slaves = [int(s) for s in a["slaves"] if int(s) != master]
     if master not in m.nodes:
@@ -920,6 +958,7 @@ COMMANDS = {
     "material_set": c_material_set, "material_delete": c_material_delete,
     "section_set": c_section_set, "section_delete": c_section_delete,
     "support_set": c_support_set, "spring_set": c_spring_set, "release_set": c_release_set,
+    "offset_set": c_offset_set, "panel_zone_set": c_panel_zone_set,
     "rigid_link_add": c_rigid_link_add, "rigid_link_delete": c_rigid_link_delete,
     "story_set": c_story_set, "story_auto": c_story_auto,
     "case_set": c_case_set, "case_delete": c_case_delete, "selfweight": c_selfweight,

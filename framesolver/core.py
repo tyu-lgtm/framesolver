@@ -38,6 +38,8 @@ class Model:
         self.section_shapes = {}
         self.selfweight_mass = True   # 自重を質量に変換（X, Y, Z）
         self.load_mass = {"items": [], "dirs": [True, True, False]}  # 荷重を質量に変換 [(lc, 係数)]
+        self.offsets = {}       # eid -> {"type": "ELEMENT"|"GLOBAL", "i": [...], "j": [...]} 梁要素の端部剛域設定（offsets.py）
+        self.panel_zone = {"on": False, "factor": 1.0, "output": 1}   # 剛域の考慮
         self._floor_cache = None
 
     def invalidate(self):

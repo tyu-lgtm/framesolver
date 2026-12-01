@@ -51,6 +51,47 @@ def _elem_stiffness_local(m: Model, e):
     return k, T, L
 
 
+def _offset_stiffness(m: Model, e, o):
+    """剛域付きの要素: (剛域端の局所剛性 k_raw, 節点の全体自由度 → 剛域端の局所自由度 B, 剛域端の部材長)。"""
+    from .offsets import stiffness_local, H_local, H_global
+    from .core import local_axes
+    mat, sec = m.materials[e.mat], m.sections[e.sec]
+    p1, p2 = np.asarray(m.nodes[e.n1], float), np.asarray(m.nodes[e.n2], float)
+    if o.kind == "global":                     # 剛域端どうしの間に要素を作り直す
+        q1, q2 = p1 + o.gi, p2 + o.gj
+        T, L = transform_matrix(tuple(q1), tuple(q2), e.angle)
+        k = local_stiffness(mat.E, mat.G, sec.A, sec.Iy, sec.Iz, sec.J, L, Asy=sec.Asy, Asz=sec.Asz)
+        B = T @ H_global(o.gi, o.gj)
+        m._offc[e.id] = {"o": o, "axes": local_axes(tuple(q1), tuple(q2), e.angle), "Tn": None, "L": L}
+        return k, B, L
+    T, L = transform_matrix(tuple(p1), tuple(p2), e.angle)
+    Ly, Lz = L - o.sy[0] - o.sy[1], L - o.sz[0] - o.sz[1]
+    if Ly <= 0 or Lz <= 0:
+        raise ValueError(f"要素 {e.id}: 剛域の長さの合計が部材長 {L:.1f} 以上です")
+    k = stiffness_local(mat.E, mat.G, sec.A, sec.Iy, sec.Iz, sec.J, L, Ly, Lz, Asy=sec.Asy, Asz=sec.Asz)
+    m._offc[e.id] = {"o": o, "axes": local_axes(tuple(p1), tuple(p2), e.angle), "Tn": T, "L": L}
+    return k, H_local(o) @ T, L
+
+
+def load_points(loads, x, y, z, L, cuts=()):
+    """梁荷重 → 局所の荷重点 [(s, P(3))]。分布は cuts（剛域の境界）で切って 4 点 Gauss。"""
+    from .core import load_pieces, seg_gauss
+    out = []
+    for bl in loads:
+        pts, segs = load_pieces(bl, x, y, z, L)
+        out += [(a, np.asarray(P, float)) for a, P in pts]
+        for s1, s2, q1, q2 in segs:
+            edges = sorted({s1, s2} | {c for c in cuts if s1 < c < s2})
+            for c1, c2 in zip(edges[:-1], edges[1:]):
+                qa = q1 + (q2 - q1) * (c1 - s1) / (s2 - s1); qb = q1 + (q2 - q1) * (c2 - s1) / (s2 - s1)
+                out += seg_gauss(c1, c2, qa, qb)
+    return out
+
+
+def offset_cuts(o, L):
+    return [v for v in (o.sy[0], o.sz[0], o.oy[0], o.oz[0], L - o.sy[1], L - o.sz[1], L - o.oy[1], L - o.oz[1]) if 0 < v < L]
+
+
 def _released(e):
     if e.type in ("TRUSS", "TENSTR", "COMPTR"):
         return []
@@ -138,11 +179,19 @@ def assemble_K(model: Model):
     n = len(order) * DOF
     rows, cols, vals = [], [], []
     elem_cache = {}
+    from .offsets import element_offsets
+    offs = element_offsets(model)
+    model._offc = {}
     for e in model.elements.values():
-        k_raw, T, L = _elem_stiffness_local(model, e)
+        o = offs.get(e.id)
+        if o is None:
+            k_raw, T, L = _elem_stiffness_local(model, e)
+            B = T
+        else:
+            k_raw, B, L = _offset_stiffness(model, e, o)
         k = _apply_releases(k_raw, e, model)
-        kg = T.T @ k @ T
-        elem_cache[e.id] = (k, T, L, kg, k_raw)
+        kg = B.T @ k @ B
+        elem_cache[e.id] = (k, B, L, kg, k_raw)
         d = [index[e.n1] * DOF + i for i in range(DOF)] + \
             [index[e.n2] * DOF + i for i in range(DOF)]
         for a in range(12):
@@ -282,10 +331,27 @@ def solve(model: Model, load_cases=None):
     for lc in basic:
         F = np.zeros(n)
         fef_raw = {}
+        fface = {}
         for (clc, nid), v in model.nodal_loads.items():
             if clc == lc:
                 F[index[nid] * DOF: index[nid] * DOF + DOF] += v
+        offc = getattr(model, "_offc", {})
         for eid, loads in element_loads(model, lc).items():
+            if eid in offc:                                  # 剛域付き
+                oc = offc[eid]; o = oc["o"]; x, y, z, L = oc["axes"]
+                if o.kind == "global":
+                    f = np.zeros(12)
+                    for bl in loads:
+                        f += fixed_end_forces(bl, x, y, z, L)
+                    fef_raw[eid] = f
+                    continue
+                from .offsets import fef_local, H_out
+                f_face, f_zone = fef_local(o, load_points(loads, x, y, z, L, offset_cuts(o, L)), L)
+                fface[eid] = f_face
+                e = model.elements[eid]
+                d = [index[e.n1] * DOF + i for i in range(DOF)] + [index[e.n2] * DOF + i for i in range(DOF)]
+                F[d] -= oc["Tn"].T @ (H_out(o).T @ f_face + f_zone)   # 面の固定端力は腕 o で、剛域内の荷重は直接節点へ
+                continue
             x, y, z, L = axes[eid]
             f = np.zeros(12)
             truss = model.elements[eid].type in ("TRUSS", "TENSTR", "COMPTR")
@@ -325,6 +391,11 @@ def solve(model: Model, load_cases=None):
             md[e.id] = _full_local_disp(k_raw, e, u_loc, fef_raw.get(e.id, np.zeros(12)), model)
             # 部材端力 = 部材側の剛性 × 部材側の端変位 + 固定端力（ばね端でも部材側の力）
             f_local = k_raw @ md[e.id] + fef_raw.get(e.id, np.zeros(12))
+            oc = getattr(model, "_offc", {}).get(e.id)
+            if oc is not None and oc["o"].kind == "local":    # 剛域付き: 出力位置（剛域端）の力 = 弾性分を移す + 面の固定端力
+                from .offsets import H_out, H_local
+                Ho, Hs = H_out(oc["o"]), H_local(oc["o"])
+                f_local = np.linalg.solve(Ho.T, Hs.T @ (k_raw @ md[e.id])) + fface.get(e.id, np.zeros(12))
             mf[e.id] = (f_local[:6], f_local[6:])
         base_res[lc] = Result(lc, order, disp, reactions, mf, md)
         base_res[lc].info = sysm.info

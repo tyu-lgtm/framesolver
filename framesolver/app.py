@@ -218,6 +218,8 @@ def model_geometry(m: Model):
                      for k, v in m.sections.items()},
         "groups": getattr(m, "groups", {}) or {},
         "grid": getattr(m, "grid", None),
+        "offsets": {str(k): v for k, v in (getattr(m, "offsets", {}) or {}).items()},
+        "panel_zone": getattr(m, "panel_zone", None) or {"on": False, "factor": 1.0, "output": 1},
         "path": STATE.get("path"),
         "can_undo": bool(STATE["hist"] and STATE["hist"].undo),
         "can_redo": bool(STATE["hist"] and STATE["hist"].redo),
