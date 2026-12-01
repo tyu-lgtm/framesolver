@@ -607,11 +607,13 @@ function drawExtras() {
       const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
       mesh.position.z = st.level; G.extra.add(mesh);
     }
+    const SP = new SegBatch();
     for (const k in model.springs || {}) {                  // バネ: 節点の下にジグザグ
       const p = nodeP(k), h = S / 40, w = h / 4; const pts = [p.clone()];
       for (let i = 1; i <= 6; i++) pts.push(p.clone().add(new THREE.Vector3(i % 2 ? w : -w, 0, -h * i / 7)));
-      pts.push(p.clone().add(new THREE.Vector3(0, 0, -h))); G.extra.add(line(pts, 0x7c3aed));
+      pts.push(p.clone().add(new THREE.Vector3(0, 0, -h))); SP.poly(pts, 0x7c3aed);
     }
+    SP.flush(G.extra);
   }
   // 床荷重の載荷領域（表示中の荷重ケースに含まれるものを強調）
   if ($("chkLoads").checked) {
@@ -634,20 +636,23 @@ function drawExtras() {
     let maxW = 1e-12; const fb = [];
     for (const [c, fac] of loadTerms(lc)) { const d = model.loads && model.loads.cases[c]; if (!d || !d.floor_beam) continue;
       for (const b of d.floor_beam) { fb.push([b, fac]); maxW = Math.max(maxW, Math.abs(b.w * fac), Math.abs(b.w2 * fac)); } }
-    const em = {}; model.elements.forEach(e => em[e.id] = e);
+    const em = elemMap(); const FB = new SegBatch();
     for (const [b, fac] of fb) { const e = em[b.elem]; if (!e) continue;
       const p1 = nodeP(e.n1), p2 = nodeP(e.n2), L = p1.distanceTo(p2);
       const dv = { global_x: new THREE.Vector3(1, 0, 0), global_y: new THREE.Vector3(0, 1, 0), global_z: new THREE.Vector3(0, 0, 1) }[b.dir] || new THREE.Vector3(0, 0, 1);
       const at = s => p1.clone().lerp(p2, s / L);
       const t1 = at(b.a).addScaledVector(dv, -Math.sign(b.w * fac || 1) * Lref * Math.abs(b.w * fac) / maxW);
       const t2 = at(b.b).addScaledVector(dv, -Math.sign(b.w2 * fac || 1) * Lref * Math.abs(b.w2 * fac) / maxW);
-      G.extra.add(line([at(b.a), t1, t2, at(b.b)], 0xf97316, 0.8));
+      FB.poly([at(b.a), t1, t2, at(b.b)], 0xf97316);
     }
+    FB.flush(G.extra, 0.8);
   }
-  if ($("chkAxes").checked && model.elements.length <= 3000) {
+  if ($("chkAxes").checked) {
     const s = S / 45;
+    const AX = new SegBatch();
     for (const e of model.elements) { const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const c = p1.clone().lerp(p2, 0.5); const ax = localAxes(p1, p2, e.angle || 0);
-      G.extra.add(arrow(c, c.clone().addScaledVector(ax.x, s), 0xdc2626, s * 0.3), arrow(c, c.clone().addScaledVector(ax.y, s), 0x16a34a, s * 0.3), arrow(c, c.clone().addScaledVector(ax.z, s), 0x2563eb, s * 0.3)); }
+      AX.arrow(c, c.clone().addScaledVector(ax.x, s), 0xdc2626, s * 0.3); AX.arrow(c, c.clone().addScaledVector(ax.y, s), 0x16a34a, s * 0.3); AX.arrow(c, c.clone().addScaledVector(ax.z, s), 0x2563eb, s * 0.3); }
+    AX.flush(G.extra);
   }
 }
 function convexHull(P) {
@@ -660,7 +665,7 @@ function convexHull(P) {
 }
 // 支持条件の六角形（時計回りに Dx, Dy, Dz, Rx, Ry, Rz。拘束 = 緑）— Gen NX と同じ表し方
 function hexSvg(f) {
-  const r = 8, c = 9; let s = `<svg width="18" height="18" viewBox="0 0 18 18">`;
+  const r = 8, c = 9; let s = `<svg width="13" height="13" viewBox="0 0 18 18">`;
   for (let i = 0; i < 6; i++) { const a1 = (-90 + 60 * i) * Math.PI / 180, a2 = (-30 + 60 * i) * Math.PI / 180;
     s += `<path d="M${c},${c} L${(c + r * Math.cos(a1)).toFixed(2)},${(c + r * Math.sin(a1)).toFixed(2)} L${(c + r * Math.cos(a2)).toFixed(2)},${(c + r * Math.sin(a2)).toFixed(2)} Z" fill="${f[i] ? "#16a34a" : "#ffffff"}" stroke="#14532d" stroke-width="0.8"/>`; }
   return s + "</svg>";
@@ -692,7 +697,7 @@ function extraLabels() {
 // ---------------- 初期化 ----------------
 function bindEdit() {
   document.querySelectorAll("[data-dlg]").forEach(b => b.onclick = () => openDlg(b.dataset.dlg));
-  document.querySelectorAll("[data-tbl]").forEach(b => b.onclick = () => { if (!$("bottom").classList.contains("big")) $("bToggle").click(); showTab(b.dataset.tbl); });
+  document.querySelectorAll("[data-tbl]").forEach(b => b.onclick = () => { if (LAY.bhide || LAY.bh < 250) { LAY.bhide = false; LAY.bh = Math.max(LAY.bh, Math.round($("center").clientHeight * 0.5)); applyLayout(); } showTab(b.dataset.tbl); });
   document.querySelectorAll(".ltab").forEach(b => b.onclick = () => showLeft(b.dataset.l));
   $("dlgApply").onclick = () => curDlg && curDlg.apply && curDlg.apply();
   $("dlgClose").onclick = closeDlg;
@@ -925,8 +930,10 @@ drawExtras = function () {                              // eslint-disable-line n
   _drawExtras0();
   const g = model.grid; if (!g || g.on === false || !g.xs.length || !g.ys.length) return;
   const x0 = Math.min(...g.xs), x1 = Math.max(...g.xs), y0 = Math.min(...g.ys), y1 = Math.max(...g.ys);
-  for (const x of g.xs) G.extra.add(line([V([x, y0, g.z]), V([x, y1, g.z])], 0x94a3b8, 0.7));
-  for (const y of g.ys) G.extra.add(line([V([x0, y, g.z]), V([x1, y, g.z])], 0x94a3b8, 0.7));
+  const GB = new SegBatch();
+  for (const x of g.xs) GB.seg(V([x, y0, g.z]), V([x, y1, g.z]), 0x94a3b8);
+  for (const y of g.ys) GB.seg(V([x0, y, g.z]), V([x1, y, g.z]), 0x94a3b8);
+  GB.flush(G.extra, 0.7);
 };
 const _extraLabels0 = extraLabels;
 extraLabels = function () {                             // eslint-disable-line no-func-assign
@@ -1085,9 +1092,8 @@ function hover(ev) {
     for (const k in model.nodes) { const s = screenOf(k); if (s[2] > 1) continue; const d = Math.hypot(s[0] - mx, s[1] - my); if (d < bd) { bd = d; best = k; } }
     const f = v => nf(Number(cL(v).toFixed(4)));
     if (best !== null) { const p = model.nodes[best]; $("sbHover").textContent = `節点-${best}`; $("sbU").textContent = `U: ${p.map(f).join(", ")}`; $("sbG").textContent = `G: ${p.map(f).join(", ")}`; return; }
-    mouse.x = (mx / r.width) * 2 - 1; mouse.y = -(my / r.height) * 2 + 1; raycaster.setFromCamera(mouse, camera); raycaster.params.Line.threshold = span() / 200;
-    const h = raycaster.intersectObjects(G.model.children, false).find(x => x.object.userData.elem);
-    if (h) { const e = h.object.userData.elem; const p = [h.point.x, h.point.y, h.point.z];
+    const he = pickElemAt(mx, my);
+    if (he) { const e = he; const p = nodeP(e.n1).lerp(nodeP(e.n2), 0.5).toArray();
       $("sbHover").textContent = `${e.type === "BEAM" ? "線要素" : "トラス要素"}-${e.id}`; $("sbU").textContent = `U: ${p.map(f).join(", ")}`; $("sbG").textContent = `G: ${p.map(f).join(", ")}`; }
     else $("sbHover").textContent = "—";
   });
@@ -1164,7 +1170,10 @@ Object.assign(DLG, {
 // ---- 結びつけ ----
 window.addEventListener("load", () => {
   document.querySelectorAll("[data-ic]").forEach(b => { b.insertAdjacentHTML("afterbegin", icon(b.dataset.ic)); });
-  document.querySelectorAll(".rdd > button").forEach(b => b.onclick = e => { e.stopPropagation(); const d = b.parentElement; const was = d.classList.contains("open"); closeMenus(); if (!was) d.classList.add("open"); });
+  document.querySelectorAll(".rdd > button").forEach(b => b.onclick = e => { e.stopPropagation(); const d = b.parentElement; const was = d.classList.contains("open"); closeMenus();
+    if (was) return; d.classList.add("open");
+    const m = d.querySelector(".ddm"), r = b.getBoundingClientRect();          // リボンがスクロールしても切れないよう画面基準で出す
+    m.style.position = "fixed"; m.style.left = Math.min(r.left, window.innerWidth - m.offsetWidth - 4) + "px"; m.style.top = r.bottom + "px"; });
   document.querySelectorAll(".ddm button").forEach(b => b.addEventListener("click", () => setTimeout(closeMenus, 0)));
   document.addEventListener("click", e => { if (!e.target.closest(".rdd") && !e.target.closest(".ctx")) closeMenus(); });
   document.querySelectorAll("[data-cm]").forEach(b => b.onclick = () => setCamMode(b.dataset.cm));
@@ -1251,3 +1260,45 @@ DLG.fileImport.build = (function (orig) { return function (b) { const r = orig(b
   if (desk()) { F("path").insertAdjacentHTML("afterend", `<button class="sb" id="f_browse">参照...</button>`);
     F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) F("path").value = p; }; }
   return r; }; })(DLG.fileImport.build);
+
+
+// =====================================================================
+// ウィンドウの大きさを変える（境目をドラッグ。ダブルクリックで隠す・出す。大きさは覚えておく）
+// =====================================================================
+// 初期の大きさは画面の幅・高さに合わせる（表示倍率が大きい画面でもモデルビューが狭くならないように）
+const LAY = Object.assign({ lw: Math.round(Math.max(200, Math.min(300, window.innerWidth * 0.2))), rw: Math.round(Math.max(170, Math.min(250, window.innerWidth * 0.15))),
+  bh: Math.round(Math.max(110, Math.min(200, window.innerHeight * 0.22))), lhide: false, rhide: false, bhide: false }, JSON.parse(localStorage.getItem("fs_layout") || "{}"));
+function applyLayout() {
+  const m = $("main"), c = $("center");
+  m.style.setProperty("--lw", (LAY.lhide ? 0 : LAY.lw) + "px");
+  m.style.setProperty("--rw", (LAY.rhide ? 0 : LAY.rw) + "px");
+  c.style.setProperty("--bh", (LAY.bhide ? 28 : LAY.bh) + "px");
+  $("left").classList.toggle("folded", LAY.lhide); $("right").classList.toggle("folded", LAY.rhide); $("bottom").classList.toggle("folded", LAY.bhide);
+  $("bottom").classList.toggle("big", LAY.bh > c.clientHeight * 0.45);
+  $("bToggle").textContent = LAY.bhide ? "▲" : (LAY.bh > c.clientHeight * 0.45 ? "▼" : "▲");
+  localStorage.setItem("fs_layout", JSON.stringify(LAY));
+  if (typeof onResize === "function") setTimeout(onResize, 0);
+}
+window.addEventListener("load", () => {
+  applyLayout();
+  document.querySelectorAll(".split").forEach(sp => {
+    sp.addEventListener("pointerdown", ev => {
+      ev.preventDefault(); try { sp.setPointerCapture(ev.pointerId); } catch (e) { /* 合成イベントなど */ } sp.classList.add("drag");
+      const k = sp.dataset.s, mr = $("main").getBoundingClientRect(), cr = $("center").getBoundingClientRect();
+      const move = e => {
+        if (k === "left") { LAY.lhide = false; LAY.lw = Math.max(150, Math.min(e.clientX - mr.left, mr.width * 0.6)); }
+        if (k === "right") { LAY.rhide = false; LAY.rw = Math.max(150, Math.min(mr.right - e.clientX, mr.width * 0.6)); }
+        if (k === "bottom") { LAY.bhide = false; LAY.bh = Math.max(60, Math.min(cr.bottom - e.clientY, cr.height - 120)); }
+        applyLayout(); };
+      const up = () => { sp.classList.remove("drag"); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    });
+    sp.addEventListener("dblclick", () => { const k = sp.dataset.s;
+      if (k === "left") LAY.lhide = !LAY.lhide; if (k === "right") LAY.rhide = !LAY.rhide; if (k === "bottom") LAY.bhide = !LAY.bhide; applyLayout(); });
+  });
+  // ▲▼: 下のウィンドウを大きく／元に戻す
+  $("bToggle").onclick = () => { const ch = $("center").clientHeight;
+    if (LAY.bhide) LAY.bhide = false; else if (LAY.bh > ch * 0.45) LAY.bh = LAY.bhSmall || 190; else { LAY.bhSmall = LAY.bh; LAY.bh = Math.round(ch * 0.6); }
+    applyLayout(); };
+  window.addEventListener("resize", applyLayout);
+});

@@ -7,7 +7,8 @@ import sys
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--server":
         from framesolver.app import serve
-        serve(port=int(sys.argv[2]), open_browser=False)
+        par = sys.argv[sys.argv.index("--parent") + 1] if "--parent" in sys.argv else None
+        serve(port=int(sys.argv[2]), open_browser=False, parent=par)
     else:
         from framesolver.desktop import main
         main()

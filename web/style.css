@@ -180,3 +180,27 @@ table.et td[contenteditable]:focus { background: #fff3c4; }
 .sbox.w1 { min-width: 140px; }
 .ltab { padding: 4px 6px !important; font-size: 11px !important; }
 #menuTree, #tableTree, #groupTree { flex: 1; overflow: auto; padding: 4px 0; }
+
+/* ---- 大きさを変えられるウィンドウ（境目をドラッグ）・はみ出し対策 ---- */
+#main { grid-template-columns: var(--lw, 300px) 5px minmax(0, 1fr) 5px var(--rw, 240px); }
+#center { grid-template-rows: auto minmax(0, 1fr) 5px var(--bh, 190px); }
+#bottom, #bottom.big { height: auto; min-height: 0; overflow: hidden; }
+.pane.folded { visibility: hidden; }
+#bottom.folded #bbody { display: none; }
+.split { background: #c8cacd; z-index: 5; touch-action: none; }
+.split.v { cursor: col-resize; }
+.split.h { cursor: row-resize; }
+.split:hover, .split.drag { background: #2f6fd6; }
+#ribbon { overflow-x: auto; overflow-y: hidden; }
+#ribbon::-webkit-scrollbar { height: 6px; } #ribbon::-webkit-scrollbar-thumb { background: #6b6f78; }
+.rpanel { width: max-content; }
+#menubar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ddm { position: fixed; }
+#viewtabs { flex-wrap: nowrap; align-items: center; min-width: 0; overflow: hidden; }
+.vtab { white-space: nowrap; flex: none; }
+#selbar { min-width: 0; flex: 1; justify-content: flex-end; overflow: hidden; }
+#selbar > * { flex: none; white-space: nowrap; }
+#selbar .muted { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ltabs { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.ltab { flex: none; }
+#btabs { flex: none; }

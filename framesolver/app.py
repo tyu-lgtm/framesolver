@@ -452,7 +452,20 @@ def make_handler():
     return H
 
 
-def serve(port=8765, open_browser=True):
+def _watch_parent(pid):
+    """デスクトップアプリの計算サーバー: ウィンドウ側のプロセスが終わったら自分も終わる（裏に残らないように）。"""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x00100000, False, int(pid))          # SYNCHRONIZE
+    if not h:
+        os._exit(0)
+    k32.WaitForSingleObject(h, 0xFFFFFFFF)
+    os._exit(0)
+
+
+def serve(port=8765, open_browser=True, parent=None):
+    if parent and os.name == "nt":
+        threading.Thread(target=_watch_parent, args=(parent,), daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler())
     url = f"http://127.0.0.1:{port}/"
     print(f"framesolver アプリ: {url}  （Ctrl+C で終了）")
@@ -466,5 +479,6 @@ def serve(port=8765, open_browser=True):
 
 if __name__ == "__main__":
     import sys
+    par = sys.argv[sys.argv.index("--parent") + 1] if "--parent" in sys.argv else None
     serve(port=int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 8765,
-          open_browser="--no-browser" not in sys.argv)
+          open_browser="--no-browser" not in sys.argv, parent=par)

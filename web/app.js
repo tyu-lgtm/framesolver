@@ -86,6 +86,7 @@ function init() {
   loadModel("/api/current", {});
 }
 function onResize() {
+  requestRender();
   const v = $("view"); if (!v.clientWidth || !v.clientHeight) return;
   camera.aspect = v.clientWidth / v.clientHeight; camera.updateProjectionMatrix();
   renderer.setSize(v.clientWidth, v.clientHeight);
@@ -143,9 +144,27 @@ function bounds() { const b = new THREE.Box3(); for (const k in model.nodes) b.e
   const g = model.grid; if (g && g.on !== false && g.xs && g.xs.length && g.ys.length) for (const x of [Math.min(...g.xs), Math.max(...g.xs)]) for (const y of [Math.min(...g.ys), Math.max(...g.ys)]) b.expandByPoint(V([x, y, g.z]));
   if (b.isEmpty()) b.expandByPoint(V([0, 0, 0])).expandByPoint(V([6000, 6000, 3000]));
   return b; }
-function span() { return bounds().getSize(new THREE.Vector3()).length() || 1000; }
+function span() {                    // モデルの大きさ（モデルが変わるまで覚えておく）
+  if (model && model._span && model._spanN === Object.keys(model.nodes).length) return model._span;
+  const v = bounds().getSize(new THREE.Vector3()).length() || 1000;
+  if (model) { model._span = v; model._spanN = Object.keys(model.nodes).length; }
+  return v; }
 function nodeP(k) { return V(model.nodes[k]); }
 
+// 画面上で一番近い要素（線分までの距離が tol ピクセル以内）
+function pickElemAt(mx, my, tol = 6) {
+  const r = renderer.domElement.getBoundingClientRect(); const scr = {};
+  for (const k in model.nodes) { const q = nodeP(k).project(camera); scr[k] = [(q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height, q.z]; }
+  let best = null, bd = tol;
+  for (const e of model.elements) {
+    const a = scr[e.n1], b = scr[e.n2]; if (!a || !b || a[2] > 1 || b[2] > 1) continue;
+    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((mx - a[0]) * dx + (my - a[1]) * dy) / L2)) : 0;
+    const d = Math.hypot(a[0] + t * dx - mx, a[1] + t * dy - my);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
 function setView(kind) {
   const b = bounds(); const c = new THREE.Vector3(); b.getCenter(c);
   const sz = b.getSize(new THREE.Vector3()); const s = sz.length() || 1000;
@@ -158,6 +177,7 @@ function setView(kind) {
   if (dir) camera.position.set(c.x + dir[0] * d, c.y + dir[1] * d, c.z + dir[2] * d);
   else { const v = camera.position.clone().sub(c).normalize(); camera.position.copy(c.clone().addScaledVector(v, d)); }
   camera.near = s / 2000; camera.far = s * 100; camera.updateProjectionMatrix();
+  requestRender();
 }
 
 // 局所座標（Python core.local_axes と同じ規約）
@@ -172,61 +192,86 @@ function localAxes(p1, p2, angle) {
 }
 
 // ---------------- 描画 ----------------
-function clear(g) { while (g.children.length) { const c = g.children[0]; g.remove(c); c.traverse && c.traverse(o => { if (o.geometry) o.geometry.dispose(); }); } }
+// 大きいモデル（数千要素）でも固まらないよう、線・点はまとめて 1 つの図形で描く（描画命令を数個にする）。
+// 画面は変化があったときだけ描き直す（requestRender）。古い図形・材質は必ず解放する。
+let needRender = true;
+function requestRender() { needRender = true; }
+function clear(g) {
+  while (g.children.length) { const c = g.children[0]; g.remove(c);
+    c.traverse && c.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.dispose()); }); }
+  requestRender();
+}
+const _col = new THREE.Color();
+class SegBatch {                        // 線分をためて 1 つの LineSegments にする
+  constructor() { this.p = []; this.c = []; }
+  seg(a, b, col, colB) { const c1 = col.isColor ? col : _col.set(col); const r1 = c1.r, g1 = c1.g, b1 = c1.b;
+    const c2 = colB ? (colB.isColor ? colB : new THREE.Color(colB)) : null;
+    this.p.push(a.x, a.y, a.z, b.x, b.y, b.z); this.c.push(r1, g1, b1, c2 ? c2.r : r1, c2 ? c2.g : g1, c2 ? c2.b : b1); }
+  poly(pts, col) { for (let i = 0; i + 1 < pts.length; i++) this.seg(pts[i], pts[i + 1], col); }
+  polyC(pts, cols) { for (let i = 0; i + 1 < pts.length; i++) this.seg(pts[i], pts[i + 1], cols[i], cols[i + 1]); }
+  arrow(from, to, col, head) {
+    const d = to.clone().sub(from); const len = d.length(); if (len < 1e-9) return;
+    this.seg(from, to, col); const h = head || len * 0.25; d.normalize();
+    let u = new THREE.Vector3().crossVectors(d, Math.abs(d.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize();
+    const v = new THREE.Vector3().crossVectors(d, u).normalize(); const base = to.clone().addScaledVector(d, -h);
+    for (const w of [u, v]) for (const sg of [1, -1]) this.seg(to, base.clone().addScaledVector(w, sg * h * 0.35), col);
+  }
+  flush(group, opacity) {
+    if (!this.p.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(this.p, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(this.c, 3));
+    const o = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: opacity !== undefined && opacity < 1, opacity: opacity === undefined ? 1 : opacity }));
+    group.add(o); requestRender(); return o;
+  }
+}
+function pointsObj(pos, cols, size) {   // 点をまとめて 1 つの Points（大きさは画面のピクセル）
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+  return new THREE.Points(g, new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true }));
+}
+// 互換: 少数の線を描く所（edit.js の一部）向け。1 本ごとに図形を作るので多用しない
 function line(pts, color, opacity) {
-  const g = new THREE.BufferGeometry().setFromPoints(pts);
-  return new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: opacity !== undefined, opacity: opacity === undefined ? 1 : opacity }));
+  const b = new SegBatch(); b.poly(pts, color); const tmp = new THREE.Group(); const o = b.flush(tmp, opacity); return o || new THREE.Group();
 }
-function cline(pts, cols) {      // 頂点ごとに色
-  const g = new THREE.BufferGeometry().setFromPoints(pts);
-  const a = new Float32Array(cols.length * 3); cols.forEach((c, i) => { a[3 * i] = c.r; a[3 * i + 1] = c.g; a[3 * i + 2] = c.b; });
-  g.setAttribute("color", new THREE.BufferAttribute(a, 3));
-  return new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors: true }));
-}
-function arrow(from, to, color, head) {
-  const d = to.clone().sub(from); const len = d.length(); if (len < 1e-9) return new THREE.Group();
-  return new THREE.ArrowHelper(d.normalize(), from, len, color, head || len * 0.25, (head || len * 0.25) * 0.55);
-}
+function arrow(from, to, color, head) { const b = new SegBatch(); b.arrow(from, to, color, head); const tmp = new THREE.Group(); return b.flush(tmp) || new THREE.Group(); }
 
-function drawAll() { drawModel(); if (typeof drawExtras === "function") drawExtras(); drawLoads(); drawDeformed(); drawDiagram(); drawReactions(); updateLegend(); buildOverlay(); badge(); }
+function drawAll() { drawModel(); if (typeof drawExtras === "function") drawExtras(); drawLoads(); drawDeformed(); drawDiagram(); drawReactions(); updateLegend(); buildOverlay(); badge(); requestRender(); }
 
 function drawModel() {
   clear(G.model);
-  const r = span() / 400; const dim = stat && $("chkDeformed").checked;
+  const dim = stat && $("chkDeformed").checked;
   let maxAx = 1;
   const colorByForce = $("chkForce").checked && stat;
-  if (colorByForce) for (const id in stat.diagrams) maxAx = Math.max(maxAx, ...stat.diagrams[id].N.map(Math.abs));
+  if (colorByForce) for (const id in stat.diagrams) { const N = stat.diagrams[id].N; for (const v of N) maxAx = Math.max(maxAx, Math.abs(v)); }
+  const hasSel = typeof sel !== "undefined";
+  const B = new SegBatch(), pinPos = [], pinCol = [];
+  const S = span(), r = S / 400;
   for (const e of model.elements) {
-    const p1 = nodeP(e.n1), p2 = nodeP(e.n2);
+    const a = model.nodes[e.n1], b = model.nodes[e.n2]; if (!a || !b) continue;
+    const p1 = V(a), p2 = V(b);
     let col = e.type === "BEAM" ? 0x1f4fa8 : 0x9a6a1f;
     if (colorByForce && stat.diagrams[e.id]) col = rainbow(0.5 + 0.5 * stat.diagrams[e.id].N[0] / maxAx).getHex();
-    if (typeof sel !== "undefined" && sel.elems.has(e.id)) col = 0xff1f3d;
-    const l = line([p1, p2], col, dim ? 0.35 : 1); l.userData = { elem: e }; G.model.add(l);
-    [[e.pin && e.pin[0], p1, p2], [e.pin && e.pin[1], p2, p1]].forEach(([pin, a, b]) => {
-      if (!pin) return;
-      const s = new THREE.Mesh(new THREE.SphereGeometry(r * 0.9, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      const ring = new THREE.Mesh(new THREE.SphereGeometry(r * 1.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0x1f4fa8, wireframe: true }));
-      const pos = a.clone().lerp(b, Math.min(0.08, r * 4 / a.distanceTo(b))); s.position.copy(pos); ring.position.copy(pos); G.model.add(s, ring);
-    });
+    if (hasSel && sel.elems.has(e.id)) col = 0xff1f3d;
+    B.seg(p1, p2, col);
+    if (e.pin) for (const [pin, x, y] of [[e.pin[0], p1, p2], [e.pin[1], p2, p1]]) {
+      if (!pin) continue; const q = x.clone().lerp(y, Math.min(0.08, r * 4 / x.distanceTo(y))); pinPos.push(q.x, q.y, q.z); pinCol.push(1, 1, 1); }
   }
+  B.flush(G.model, dim ? 0.35 : 1);
+  if (pinPos.length) {                    // ピン（白丸＋青縁）
+    const ring = pointsObj(pinPos, pinCol.map((v, i) => [0.12, 0.31, 0.66][i % 3]), 9); G.model.add(ring);
+    G.model.add(pointsObj(pinPos, pinCol, 6));
+  }
+  const pos = [], cols = [], spos = [], scol = [];
   for (const k in model.nodes) {
-    const sup = model.supports[k];
-    const on = typeof sel !== "undefined" && sel.nodes.has(+k);
-    const s = new THREE.Mesh(new THREE.SphereGeometry(on ? r * 1.8 : r, 6, 6), new THREE.MeshBasicMaterial({ color: on ? 0xff1f3d : (sup ? 0x0a7a3d : 0x555555) }));
-    s.position.copy(nodeP(k)); s.userData = { node: k }; G.model.add(s);
+    const p = model.nodes[k]; const on = hasSel && sel.nodes.has(+k);
+    if (on) { spos.push(p[0], p[1], p[2]); scol.push(1, 0.12, 0.24); continue; }
+    const c = model.supports[k] ? [0.04, 0.48, 0.24] : [0.33, 0.33, 0.33];
+    pos.push(p[0], p[1], p[2]); cols.push(...c);
   }
-}
-function supportSymbol(p, f, s) {        // 固定=ハッチ付き線、ピン=三角、ローラー=三角＋線
-  const g = new THREE.Group(); const col = 0x0a7a3d;
-  if (f[3] && f[4] && f[5]) {
-    g.add(line([p.clone().add(new THREE.Vector3(-s, 0, 0)), p.clone().add(new THREE.Vector3(s, 0, 0))], col));
-    for (let i = -2; i <= 2; i++) g.add(line([p.clone().add(new THREE.Vector3(i * s / 2.5, 0, 0)), p.clone().add(new THREE.Vector3(i * s / 2.5 - s / 3, 0, -s / 2))], col));
-  } else {
-    const a = p.clone().add(new THREE.Vector3(-s * 0.6, 0, -s)), b = p.clone().add(new THREE.Vector3(s * 0.6, 0, -s));
-    g.add(line([p, a, b, p], col));
-    if (!f[0]) g.add(line([a.clone().add(new THREE.Vector3(-s * 0.3, 0, -s * 0.35)), b.clone().add(new THREE.Vector3(s * 0.3, 0, -s * 0.35))], col));
-  }
-  return g;
+  if (pos.length) G.model.add(pointsObj(pos, cols, 4));
+  if (spos.length) G.model.add(pointsObj(spos, scol, 8));
 }
 
 // ---- 荷重（ケース／組合せ）----
@@ -235,43 +280,45 @@ function loadTerms(lc) {
   if (model.loads.combos && model.loads.combos[lc]) return Object.entries(model.loads.combos[lc]);
   return [[lc, 1]];
 }
+function elemMap() { if (!model._emap) { model._emap = {}; for (const e of model.elements) model._emap[e.id] = e; } return model._emap; }
 function drawLoads() {
   clear(G.loads);
   if (!$("chkLoads").checked || !model.loads) return;
   const lc = $("lcSelect").value; const terms = loadTerms(lc);
-  const Lref = span() * 0.08; const col = 0xe8590c;
+  const Lref = span() * 0.08; const col = 0xe8590c; const em = elemMap();
   let maxP = 1e-9, maxW = 1e-9;
   for (const [c] of terms) { const d = model.loads.cases[c]; if (!d) continue;
     d.nodal.forEach(n => maxP = Math.max(maxP, Math.hypot(n[1], n[2], n[3])));
     d.beam.forEach(b => b.type === "POINT" ? maxP = Math.max(maxP, Math.abs(b.w)) : maxW = Math.max(maxW, Math.abs(b.w), Math.abs(b.w2))); }
+  const B = new SegBatch();
   for (const [c, fac] of terms) {
     const d = model.loads.cases[c]; if (!d) continue;
     for (const n of d.nodal) {
-      const F = new THREE.Vector3(n[1], n[2], n[3]).multiplyScalar(fac); const mag = F.length(); if (mag < 1e-9) continue;
+      const F = new THREE.Vector3(n[1], n[2], n[3]).multiplyScalar(fac); const mag = F.length(); if (mag < 1e-9 || !model.nodes[n[0]]) continue;
       const p = nodeP(n[0]); const len = Lref * Math.max(0.35, mag / maxP);
-      G.loads.add(arrow(p.clone().addScaledVector(F.clone().normalize(), -len), p, col));
+      B.arrow(p.clone().addScaledVector(F.clone().normalize(), -len), p, col);
     }
     for (const b of d.beam) {
-      const e = model.elements.find(x => x.id === b.elem); if (!e) continue;
+      const e = em[b.elem]; if (!e) continue;
       const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const L = p1.distanceTo(p2); const ax = localAxes(p1, p2, e.angle || 0);
       const dv = { global_x: new THREE.Vector3(1, 0, 0), global_y: new THREE.Vector3(0, 1, 0), global_z: new THREE.Vector3(0, 0, 1),
         local_x: ax.x, local_y: ax.y, local_z: ax.z }[b.dir.toLowerCase()];
       const at = s => p1.clone().lerp(p2, s / L);
       if (b.type === "POINT") {
         const v = b.w * fac; const len = Lref * Math.max(0.35, Math.abs(v) / maxP); const p = at(b.a);
-        G.loads.add(arrow(p.clone().addScaledVector(dv, -Math.sign(v) * len), p, col));
-        continue;
+        B.arrow(p.clone().addScaledVector(dv, -Math.sign(v) * len), p, col); continue;
       }
       const a = b.type === "UNIFORM" ? 0 : b.a, bb = b.type === "UNIFORM" ? L : (b.b === null ? L : b.b);
       const n = Math.max(3, Math.round(9 * (bb - a) / L)); const tails = [];
       for (let i = 0; i <= n; i++) {
         const s = a + (bb - a) * i / n; const w = (b.w + (b.w2 - b.w) * i / n) * fac;
         const len = Lref * 0.6 * Math.abs(w) / maxW; const p = at(s); const tail = p.clone().addScaledVector(dv, -Math.sign(w || 1) * len);
-        tails.push(tail); if (len > 1e-9) G.loads.add(arrow(tail, p, col, Lref * 0.12));
+        tails.push(tail); if (len > 1e-9) B.arrow(tail, p, col, Lref * 0.12);
       }
-      G.loads.add(line(tails, col));
+      B.poly(tails, col);
     }
   }
+  B.flush(G.loads);
 }
 
 // ---- 変形図（コンター） ----
@@ -290,26 +337,36 @@ function dispRange() {
   if (!isFinite(lo)) lo = hi = 0; if (hi - lo < 1e-12) { hi += 1e-9; lo -= 1e-9; }
   return [lo, hi];
 }
+let _modeObj = null, _modeMax = 1;
 function drawDeformed(phase) {
-  clear(G.deformed);
   if (modal && modal.modes.length && !stat) {
-    const sh = modal.modes[curMode].shape; let maxd = 1e-12;
-    for (const k in sh) maxd = Math.max(maxd, Math.hypot(sh[k][0], sh[k][1], sh[k][2]));
-    const f = defScale(maxd) * (phase === undefined ? 1 : phase);
-    for (const e of model.elements) G.deformed.add(line([nodeP(e.n1).addScaledVector(V(sh[e.n1]), f), nodeP(e.n2).addScaledVector(V(sh[e.n2]), f)], 0xd4202c));
+    const sh = modal.modes[curMode].shape;
+    if (phase !== undefined && _modeObj && _modeObj.parent === G.deformed && _modeObj.userData.mode === curMode) {   // アニメ: 座標だけ更新
+      const f = defScale(_modeMax) * phase; const P = _modeObj.geometry.attributes.position; let i = 0;
+      for (const e of model.elements) for (const k of [e.n1, e.n2]) { const p = model.nodes[k], d = sh[k]; P.setXYZ(i++, p[0] + d[0] * f, p[1] + d[1] * f, p[2] + d[2] * f); }
+      P.needsUpdate = true; requestRender(); return;
+    }
+    clear(G.deformed);
+    _modeMax = 1e-12; for (const k in sh) _modeMax = Math.max(_modeMax, Math.hypot(sh[k][0], sh[k][1], sh[k][2]));
+    const f = defScale(_modeMax) * (phase === undefined ? 1 : phase); const B = new SegBatch();
+    for (const e of model.elements) B.seg(nodeP(e.n1).addScaledVector(V(sh[e.n1]), f), nodeP(e.n2).addScaledVector(V(sh[e.n2]), f), 0xd4202c);
+    _modeObj = B.flush(G.deformed); if (_modeObj) _modeObj.userData.mode = curMode;
     return;
   }
+  clear(G.deformed); _modeObj = null;
   if (!stat || !$("chkDeformed").checked) return;
-  const f = defScale(maxDisp()); const [lo, hi] = dispRange(); const useC = !!$("dispComp").value;
+  const f = defScale(maxDisp()); const [lo, hi] = dispRange(); const useC = !!$("dispComp").value; const red = new THREE.Color(0xd4202c);
+  const B = new SegBatch();
   for (const e of model.elements) {
-    const dg = stat.diagrams[e.id]; const p1 = nodeP(e.n1), p2 = nodeP(e.n2); if (!dg) continue;
+    const dg = stat.diagrams[e.id]; if (!dg) continue; const p1 = nodeP(e.n1), p2 = nodeP(e.n2);
     const dir = p2.clone().sub(p1); const pts = [], cols = [];
     for (let i = 0; i < dg.x.length; i++) {
       pts.push(p1.clone().addScaledVector(dir, dg.x[i] / dg.L).addScaledVector(V(dg.defo[i]), f));
-      cols.push(useC ? rainbow(band((dcomp(dg.defo[i]) - lo) / (hi - lo))) : new THREE.Color(0xd4202c));
+      cols.push(useC ? rainbow(band((dcomp(dg.defo[i]) - lo) / (hi - lo))) : red);
     }
-    G.deformed.add(cline(pts, cols));
+    B.polyC(pts, cols);
   }
+  B.flush(G.deformed);
 }
 
 // ---- 断面力図（引張側、コンター色） ----
@@ -324,7 +381,7 @@ function diagScale(comp) { return span() * 0.10 / diagRange(comp)[2] * parseFloa
 function drawDiagram() {
   clear(G.diagram);
   const comp = $("diagComp").value; if (!comp || !stat || !stat.diagrams) return;
-  const off = diagScale(comp); const [lo, hi] = diagRange(comp);
+  const off = diagScale(comp); const [lo, hi] = diagRange(comp); const B = new SegBatch();
   for (const e of model.elements) {
     const dg = stat.diagrams[e.id]; if (!dg) continue;
     const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const ax = diagDir(dg, comp); const dir = p2.clone().sub(p1);
@@ -332,22 +389,24 @@ function drawDiagram() {
     for (let i = 0; i < dg.x.length; i++) {
       const base = p1.clone().addScaledVector(dir, dg.x[i] / dg.L); const tip = base.clone().addScaledVector(ax, vals[i] * off);
       const c = rainbow(band((vals[i] - lo) / (hi - lo)));
-      pts.push(tip); cols.push(c); G.diagram.add(cline([base, tip], [c, c]));
+      pts.push(tip); cols.push(c); B.seg(base, tip, c);
     }
     pts.push(p2.clone()); cols.push(cols[cols.length - 1]);
-    G.diagram.add(cline(pts, cols));
+    B.polyC(pts, cols);
   }
+  B.flush(G.diagram);
 }
 function drawReactions() {
   clear(G.reactions);
   if (!stat || !$("chkReactions").checked) return;
-  const L = span() * 0.07; let maxR = 1e-9;
+  const L = span() * 0.07; let maxR = 1e-9; const B = new SegBatch();
   for (const k in stat.reactions) { const R = stat.reactions[k]; maxR = Math.max(maxR, Math.hypot(R[0], R[1], R[2])); }
   for (const k in stat.reactions) {
     const R = stat.reactions[k]; const mag = Math.hypot(R[0], R[1], R[2]); if (mag < maxR * 1e-6) continue;
     const d = new THREE.Vector3(R[0], R[1], R[2]).normalize(); const len = L * Math.max(0.3, mag / maxR);
-    G.reactions.add(arrow(nodeP(k).addScaledVector(d, -len), nodeP(k), 0x0a7a3d));
+    B.arrow(nodeP(k).addScaledVector(d, -len), nodeP(k), 0x0a7a3d);
   }
+  B.flush(G.reactions);
 }
 function updateLegend() {
   const comp = $("diagComp").value;
@@ -439,7 +498,7 @@ function buildOverlay() {
   }
   if (typeof extraLabels === "function") extraLabels();
   for (const o of overlay) { const d = document.createElement("div"); d.className = "lb " + o.cls; d.innerHTML = o.text; box.appendChild(d); o.el = d; }
-  placeOverlay();
+  requestRender();
 }
 function placeOverlay() {
   if (!overlay.length) return;
@@ -460,8 +519,8 @@ function onClick(ev) {
   for (const k in model.nodes) { const q = nodeP(k).project(camera); if (q.z > 1 || q.z < -1) continue;
     const dx = (q.x + 1) / 2 * rect.width - (ev.clientX - rect.left), dy = (1 - q.y) / 2 * rect.height - (ev.clientY - rect.top);
     const d = Math.hypot(dx, dy); if (d < bd) { bd = d; best = k; } }
-  const hits = best !== null ? [{ object: { userData: { node: best } } }]
-    : raycaster.intersectObjects(G.model.children, false).filter(h => h.object.userData.node || h.object.userData.elem);
+  const pe = best === null ? pickElemAt(ev.clientX - rect.left, ev.clientY - rect.top) : null;
+  const hits = best !== null ? [{ object: { userData: { node: best } } }] : (pe ? [{ object: { userData: { elem: pe } } }] : []);
   if (!hits.length) { if (typeof onEmptyClick === "function") onEmptyClick(ev); return; }
   const nh = hits.find(h => h.object.userData.node);        // 節点を優先（節点スナップ）
   const ud = (nh || hits[0]).object.userData;
@@ -493,6 +552,8 @@ function onClick(ev) {
 function animate() {
   requestAnimationFrame(animate);
   if (modal && modal.modes.length && !stat && $("chkAnimate").checked) { animPhase += 0.05; drawDeformed(Math.sin(animPhase)); }
+  if (!needRender) return;            // 変化がないときは描かない（重いモデルで固まらないように）
+  needRender = false;
   controls.update(); renderer.render(scene, camera); placeOverlay();
 }
 

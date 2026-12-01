@@ -21,7 +21,7 @@ class GenControls {
     dom.addEventListener("auxclick", e => e.preventDefault());
     dom.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });
   }
-  update() { this.camera.lookAt(this.target); }
+  update() { this.camera.lookAt(this.target); if (window.requestRender) window.requestRender(); }
   _down(e) {
     if (!this.enabled) return;
     let kind = null;

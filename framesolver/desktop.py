@@ -36,31 +36,33 @@ def _wait(port, timeout=30):
 
 
 class Api:
-    """画面（JavaScript）から呼ぶ機能。window.pywebview.api.xxx()"""
+    """画面（JavaScript）から呼ぶ機能。window.pywebview.api.xxx()
+    注意: pywebview は js_api の属性をたどって画面に公開する。ウィンドウやプロセスを普通の属性に持たせると
+    それをたどってウィンドウが「応答なし」になるので、内部の値は必ず _ で始まる名前にする。"""
 
     def __init__(self):
-        self.window = None
-        self.proc = None
-        self.port = _free_port()
+        self._window = None
+        self._proc = None
+        self._port = _free_port()
 
     # ---- 計算サーバー ----
-    def start_server(self):
+    def _start_server(self):
         # 計算サーバーは別プロセス（同じプロセスのスレッドだと、ウィンドウ側の処理と取り合って応答しなくなる）
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         if FROZEN:      # 固定版: 同じ .exe を「サーバー役」で起動
-            cmd, cwd = [sys.executable, "--server", str(self.port)], os.path.dirname(sys.executable)
+            cmd, cwd = [sys.executable, "--server", str(self._port), "--parent", str(os.getpid())], os.path.dirname(sys.executable)
         else:
-            cmd, cwd = [sys.executable, "-m", "framesolver.app", str(self.port), "--no-browser"], ROOT
-        self.proc = subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
-        return _wait(self.port)
+            cmd, cwd = [sys.executable, "-m", "framesolver.app", str(self._port), "--no-browser", "--parent", str(os.getpid())], ROOT
+        self._proc = subprocess.Popen(cmd, cwd=cwd, creationflags=flags)
+        return _wait(self._port)
 
-    def stop_server(self):
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+    def _stop_server(self):
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
             try:
-                self.proc.wait(5)
+                self._proc.wait(5)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
+                self._proc.kill()
 
     # ---- 画面から呼ぶ ----
     def is_dev(self):
@@ -70,21 +72,21 @@ class Api:
         """ソフトの更新（最新版のみ）: サーバーを起動し直す。画面側でモデルを引き継いで読み直す。"""
         if FROZEN:
             return False
-        self.stop_server()
-        return self.start_server()
+        self._stop_server()
+        return self._start_server()
 
-    def _dialog(self, kind):
+    def _dialog(self, kind):  # noqa: D401（_ で始まるので画面には出ない）
         import webview
         fd = getattr(webview, "FileDialog", None)
         return getattr(fd, kind) if fd else getattr(webview, kind + "_DIALOG")
 
     def pick_open(self):
-        r = self.window.create_file_dialog(self._dialog("OPEN"), allow_multiple=False,
+        r = self._window.create_file_dialog(self._dialog("OPEN"), allow_multiple=False,
                                            file_types=("framesolver / MIDAS MGT (*.fsj;*.mgt)", "すべてのファイル (*.*)"))
         return r[0] if r else ""
 
     def pick_save(self, name="無題.fsj", folder=""):
-        r = self.window.create_file_dialog(self._dialog("SAVE"), directory=folder or "", save_filename=name,
+        r = self._window.create_file_dialog(self._dialog("SAVE"), directory=folder or "", save_filename=name,
                                            file_types=("framesolver プロジェクト (*.fsj)",))
         if not r:
             return ""
@@ -94,16 +96,16 @@ class Api:
 def main():
     import webview
     api = Api()
-    if not api.start_server():
+    if not api._start_server():
         raise SystemExit("計算サーバーが起動しません")
     title = "framesolver" + ("" if FROZEN else "（最新版）")
-    api.window = webview.create_window(title, f"http://127.0.0.1:{api.port}/", js_api=api,
+    api._window = webview.create_window(title, f"http://127.0.0.1:{api._port}/", js_api=api,
                                        width=1500, height=900, min_size=(1100, 700), maximized=True,
                                        text_select=True)
     try:
         webview.start(private_mode=False)
     finally:
-        api.stop_server()
+        api._stop_server()
 
 
 if __name__ == "__main__":
