@@ -1,0 +1,397 @@
+/* Gen NX と同じ画面の動き（ribbon.js が作ったリボン・ツールバーの動作、ツリーメニュー、節点生成・要素生成の入力画面、
+ * 隠線除去表示・要素縮小表示・透視図・アクティブ、直交の Z 方向）。最後に読み込む。
+ * Gen NX の画面は 2026-12-01 にこのPCの Gen NX を撮って確かめた（gennx_ref/）。確かめられない所は docs/GenNX差分.md。
+ */
+"use strict";
+const GXS = Object.assign({ hidden: false, shrink: false, persp: false, nodes: true }, JSON.parse(localStorage.getItem("fs_gxview") || "{}"));
+const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes }));
+
+// ================= リボン・ツールバーの動作 =================
+function gxCloseDD() { document.querySelectorAll(".gdd.open, .gfmenu.open").forEach(d => d.classList.remove("open")); document.querySelectorAll(".gb.open").forEach(b => b.classList.remove("open")); }
+function gxNA(label) { msg(`「${esc(label)}」はまだありません（Gen NX との違いは docs/GenNX差分.md に記録）。`, "w"); status(`「${label}」は未対応`); }
+function gxRun(a, label) {
+  if (!a || a === "g") return;
+  if (a === "na" || a === "dd") return gxNA(label);
+  const [k, v] = a.split(/:(.*)/);
+  if (k === "dlg") { if (DLG[v]) openDlg(v); else gxNA(label); return; }
+  if (k === "v") return setView(v);
+  if (k === "sm") return setSelMode(v);
+  if (k === "cm") return setCamMode(v);
+  if (k === "tbl") { if (LAY.bhide || LAY.bh < 250) { LAY.bhide = false; LAY.bh = Math.max(LAY.bh, Math.round($("center").clientHeight * 0.45)); applyLayout(); } return showTab(v); }
+  if (k === "click") { const b = $(v); if (b) b.click(); return; }
+  if (k === "tgl") { const c = $(v); if (!c) return; c.checked = !c.checked; c.onchange && c.onchange(); gxSyncState(); return; }
+  if (k === "fn") { const f = GXFN[v]; if (f) f(label); else gxNA(label); }
+}
+const GXFN = {
+  noop() { },
+  redraw() { drawAll(); },
+  prevView() { const p = GXFN._prev; if (!p) return; camera.position.copy(p[0]); controls.target.copy(p[1]); controls.update(); },
+  panL() { controls.pan(60, 0); }, panR() { controls.pan(-60, 0); }, panU() { controls.pan(0, 60); }, panD() { controls.pan(0, -60); },
+  zoomIn() { controls.zoom(1 / 1.25); }, zoomOut() { controls.zoom(1.25); },
+  rotL() { controls.rotate(-40, 0); }, rotR() { controls.rotate(40, 0); }, rotU() { controls.rotate(0, -40); }, rotD() { controls.rotate(0, 40); },
+  capture() { renderer.render(scene, camera); const a = document.createElement("a"); a.href = renderer.domElement.toDataURL("image/png"); a.download = (model.name || "model") + ".png"; a.click(); },
+  fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => gxNA("全体画面")); },
+  gcs() { status("GCS（全体座標系）で表示しています"); },
+  save() { quickSave(); }, undo() { $("qUndo").click(); }, redo() { $("qRedo").click(); },
+  toggleWork() { showLeft($("dlg").classList.contains("hidden") ? (curKey ? "dlg" : "tree") : "tree"); },
+  preMode() { status("モデル作成モード"); }, postMode() { if (!model.analyzed) msg("解析結果がありません。解析実行（F5）してください。", "w"); },
+  tglHidden() { GXS.hidden = !GXS.hidden; saveGXS(); drawAll(); gxSyncState(); },
+  tglShrink() { GXS.shrink = !GXS.shrink; saveGXS(); drawAll(); gxSyncState(); },
+  tglPersp() { GXS.persp = !GXS.persp; saveGXS(); gxApplyPersp(true); gxSyncState(); },
+  tglNodes() { GXS.nodes = !GXS.nodes; saveGXS(); drawAll(); gxSyncState(); },
+  tglPGrid() { gxGrid({ pon: !wgrid().pon }); }, tglLGrid() { gxGrid({ on: wgrid().on === false }); },
+  snapGrid() { gxSnap("grid"); }, snapLine() { gxSnap("grid"); }, snapNode() { gxSnap("end"); }, snapElem() { gxSnap("mid", "int", "perp", "near"); },
+  snapAll() { for (const k in CAD.osnap) CAD.osnap[k] = true; gxSnapSave(); }, snapNone() { for (const k in CAD.osnap) CAD.osnap[k] = false; gxSnapSave(); },
+  actOn() { gxAct("on"); }, actOff() { gxAct("off"); }, actAll() { gxAct("all"); }, actInv() { gxAct("inv"); }, actPrev() { gxAct("prev"); }, actAttr() { openDlg("selAttr"); msg("属性別に選んでから「アクティブ」を押してください。"); },
+  queryNode() { setSelMode("single"); status("節点照会: 節点をクリックすると右のプロパティに出ます"); }, queryElem() { setSelMode("single"); status("要素照会: 要素をクリックすると右のプロパティに出ます"); },
+};
+async function gxGrid(patch) { const g = wgrid(); await cmd("grid_set", Object.assign({ plane: g.plane, z: g.z, pon: g.pon, pdx: g.pdx, pdy: g.pdy, xs: g.xs, ys: g.ys, on: g.on !== false }, patch)); gxSyncState(); }
+function gxSnap(...ks) { const on = !ks.every(k => CAD.osnap[k]); ks.forEach(k => CAD.osnap[k] = on); gxSnapSave(); }
+function gxSnapSave() { localStorage.setItem("fs_osnap", JSON.stringify(CAD.osnap)); document.querySelectorAll("[data-os]").forEach(c => c.checked = !!CAD.osnap[c.dataset.os]); gxSyncState(); }
+function gxSyncState() {
+  const g = model ? wgrid() : {};
+  const st = { hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes, nid: $("chkNodeIds").checked, eid: $("chkElemIds").checked, axes: $("chkAxes").checked,
+    pgrid: !!g.pon, lgrid: g.on !== false && (g.xs || []).length > 0, sgrid: CAD.osnap.grid, sline: CAD.osnap.grid, snode: CAD.osnap.end, selem: CAD.osnap.mid };
+  document.querySelectorAll("[data-st]").forEach(b => b.classList.toggle("on", !!st[b.dataset.st]));
+}
+
+// ================= アクティブ（表示する範囲を絞る） =================
+let ACT = null; const actHist = [];
+function gxAct(op) {
+  const allN = Object.keys(model.nodes).map(Number), allE = model.elements.map(e => e.id);
+  const cur = ACT || { nodes: new Set(allN), elems: new Set(allE) };
+  actHist.push(ACT); if (actHist.length > 20) actHist.shift();
+  if (op === "all") ACT = null;
+  else if (op === "prev") { actHist.pop(); ACT = actHist.pop() || null; }
+  else if (op === "inv") ACT = { nodes: new Set(allN.filter(k => !cur.nodes.has(k))), elems: new Set(allE.filter(k => !cur.elems.has(k))) };
+  else {
+    if (!sel.nodes.size && !sel.elems.size) { msg("先に節点・要素を選択してください。", "w"); actHist.pop(); return; }
+    const sn = new Set(sel.nodes), se = new Set(sel.elems);
+    for (const e of model.elements) if (se.has(e.id)) { sn.add(e.n1); sn.add(e.n2); }
+    if (op === "on") ACT = { nodes: sn, elems: se };
+    else ACT = { nodes: new Set([...cur.nodes].filter(k => !sn.has(k) || model.elements.some(e => cur.elems.has(e.id) && !se.has(e.id) && (e.n1 === k || e.n2 === k)))), elems: new Set([...cur.elems].filter(k => !se.has(k))) };
+    clearSel();
+  }
+  drawAll(); status(ACT ? `アクティブ: 節点 ${ACT.nodes.size}, 要素 ${ACT.elems.size}` : "すべてアクティブ");
+}
+// 描画・選択では、非アクティブの節点・要素を一時的に外す
+function gxWithActive(fn) {
+  if (!ACT || !model) return fn();
+  const nodes = model.nodes, elems = model.elements; const nn = {};
+  for (const k in nodes) if (ACT.nodes.has(+k)) nn[k] = nodes[k];
+  model.nodes = nn; model.elements = elems.filter(e => ACT.elems.has(e.id));
+  try { return fn(); } finally { model.nodes = nodes; model.elements = elems; }
+}
+
+// ================= 隠線除去表示（断面形状の立体）・要素縮小表示・透視図 =================
+function gxProfile(shape) {                    // 断面の形（局所 y = 横, z = 縦, 図心まわり）→ THREE.Shape
+  if (!shape) return null;
+  const [s, d] = shape; const S = new THREE.Shape(); const poly = (pts, path) => { path.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) path.lineTo(p[0], p[1]); path.closePath(); };
+  const rect = (b, h, path) => poly([[-b / 2, -h / 2], [b / 2, -h / 2], [b / 2, h / 2], [-b / 2, h / 2]], path);
+  const circ = (r, path, cw) => path.absarc(0, 0, r, 0, Math.PI * 2, !!cw);
+  if (s === "H") { const [H, B, tw, tf, B2 = B, tf2 = tf] = d; const hb = H / 2;
+    poly([[-B2 / 2, -hb], [B2 / 2, -hb], [B2 / 2, -hb + tf2], [tw / 2, -hb + tf2], [tw / 2, hb - tf], [B / 2, hb - tf], [B / 2, hb], [-B / 2, hb], [-B / 2, hb - tf], [-tw / 2, hb - tf], [-tw / 2, -hb + tf2], [-B2 / 2, -hb + tf2]], S); return S; }
+  if (s === "B") { const [H, B, tw, tf = tw] = d; rect(B, H, S); const h = new THREE.Path(); rect(B - 2 * tw, H - 2 * tf, h); S.holes.push(h); return S; }
+  if (s === "P") { const [D, t] = d; circ(D / 2, S); const h = new THREE.Path(); circ(D / 2 - t, h, true); S.holes.push(h); return S; }
+  if (s === "SR") { circ(d[0] / 2, S); return S; }
+  if (s === "SB") { rect(d[1], d[0], S); return S; }
+  if (s === "T") { const [H, B, tw, tf] = d; const zc = H / 2; poly([[-tw / 2, -zc], [tw / 2, -zc], [tw / 2, zc - tf], [B / 2, zc - tf], [B / 2, zc], [-B / 2, zc], [-B / 2, zc - tf], [-tw / 2, zc - tf]], S); return S; }
+  if (s === "C" || s === "CC") { const [H, B, tw, tf = tw] = d; const hb = H / 2, b = B / 2;
+    poly([[-b, -hb], [b, -hb], [b, -hb + tf], [-b + tw, -hb + tf], [-b + tw, hb - tf], [b, hb - tf], [b, hb], [-b, hb]], S); return S; }
+  if (s === "L") { const [H, B, tw, tf = tw] = d; poly([[-B / 2, -H / 2], [B / 2, -H / 2], [B / 2, -H / 2 + tf], [-B / 2 + tw, -H / 2 + tf], [-B / 2 + tw, H / 2], [-B / 2, H / 2]], S); return S; }
+  return null;
+}
+const _profCache = {};
+function gxSolids() {
+  const pos = [], nor = [], col = [];
+  const hasSel = typeof sel !== "undefined"; const cBeam = new THREE.Color(0xb9c7dc), cTruss = new THREE.Color(0xd8c3a0), cSel = new THREE.Color(0xff1f3d);
+  const m4 = new THREE.Matrix4(), nm = new THREE.Matrix3(), tmp = new THREE.Vector3();
+  for (const e of model.elements) {
+    const sec = model.sections[String(e.sec)]; if (!sec || !sec.shape) continue;
+    const key = JSON.stringify(sec.shape); let geo = _profCache[key];
+    if (geo === undefined) { const sh = gxProfile(sec.shape); geo = sh ? new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 16 }).toNonIndexed() : null; if (geo) geo.computeVertexNormals(); _profCache[key] = geo; }
+    if (!geo) continue;
+    const p1 = nodeP(e.n1), p2 = nodeP(e.n2); let L = p1.distanceTo(p2); if (L < 1e-9) continue;
+    const ax = localAxes(p1, p2, e.angle || 0); let o = p1.clone();
+    if (GXS.shrink) { o = p1.clone().addScaledVector(ax.x, L * 0.1); L *= 0.8; }
+    m4.makeBasis(ax.y, ax.z, ax.x.clone().multiplyScalar(L)).setPosition(o); nm.getNormalMatrix(m4);
+    const c = hasSel && sel.elems.has(e.id) ? cSel : (e.type === "BEAM" ? cBeam : cTruss);
+    const P = geo.attributes.position.array, N = geo.attributes.normal.array;
+    for (let i = 0; i < P.length; i += 3) {
+      tmp.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(m4); pos.push(tmp.x, tmp.y, tmp.z);
+      tmp.set(N[i], N[i + 1], N[i + 2]).applyMatrix3(nm).normalize(); nor.push(tmp.x, tmp.y, tmp.z); col.push(c.r, c.g, c.b);
+    }
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  const grp = new THREE.Group(); grp.add(mesh);
+  grp.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), new THREE.LineBasicMaterial({ color: 0x3b4a5e, transparent: true, opacity: 0.55 })));
+  return grp;
+}
+let _light = null;
+function gxLights() { if (_light) return; _light = new THREE.DirectionalLight(0xffffff, 0.75); camera.add(_light); _light.position.set(0.3, 0.6, 1); scene.add(camera);
+  scene.children.filter(o => o.isAmbientLight).forEach(a => a.intensity = 0.62); }
+// 透視図を切ると平行投影（Gen NX の既定）。画角を小さくして遠くから見る（見える大きさは同じに保つ）
+const FOV_PERSP = 35, FOV_PARA = 1.2;
+function gxApplyPersp(keepSize) {
+  const want = GXS.persp ? FOV_PERSP : FOV_PARA; if (Math.abs(camera.fov - want) < 1e-9) return;
+  const k = Math.tan(camera.fov * Math.PI / 360) / Math.tan(want * Math.PI / 360);
+  if (keepSize) { const off = camera.position.clone().sub(controls.target).multiplyScalar(k); camera.position.copy(controls.target).add(off); }
+  camera.fov = want; gxClip(); camera.updateProjectionMatrix(); requestRender();
+}
+function gxClip() { const d = camera.position.distanceTo(controls.target); const s = model ? span() : 1e4; camera.near = Math.max(d - s * 5, d * 0.01, 1); camera.far = d + s * 50; camera.updateProjectionMatrix(); }
+
+// ================= Gen NX と同じツリーメニュー（左） =================
+const CMD_CAT = {
+  節点: [["nodeAdd", "節点生成"], ["nodeDel", "節点削除"], ["nodeMove", "節点コピー/移動"], ["nodeRot", "節点回転"], ["nodeMir", "節点ミラー"], ["nodeDiv", "節点分割"], ["nodeMerge", "節点マージ"], ["renumber", "番号の整列"]],
+  要素: [["elemAdd", "要素生成"], ["elemDel", "要素削除"], ["elemMove", "要素コピー/移動"], ["extrude", "押し出し"], ["elemRot", "要素回転"], ["elemMir", "要素ミラー"], ["divide", "要素分割"], ["elemMerge", "要素マージ"], ["intersect", "交差点で要素分割"], ["elemMod", "要素属性変更"]],
+  境界: [["support", "支持条件"], ["spring", "節点バネ支持"], ["release", "梁要素の端部結合条件"], ["rigid", "剛体連結"]],
+  質量: [["nodalMass", "節点質量"], ["loadMass", "荷重を質量に変換"]],
+  荷重: [["selfweight", "自重"], ["nodalLoad", "節点荷重"], ["beamLoad", "梁要素荷重"], ["floorLoad", "床荷重の指定"]],
+};
+const catOf = k => Object.keys(CMD_CAT).find(c => CMD_CAT[c].some(x => x[0] === k));
+let gxLeftW = "tree";
+function gxBuildLeft() {
+  const lt = document.querySelector("#left .ltabs");
+  lt.outerHTML = `<div class="tmTitle">ツリーメニュー<span class="tmPin" title="固定">⊥</span></div>
+    <div class="tmTabs"><button class="sel" data-tm="tree">ツリーメニュー</button><button data-tm="task">タスクペイン</button></div>
+    <div class="tmSub" id="tmSub"></div>`;
+  document.querySelectorAll("[data-tm]").forEach(b => b.onclick = () => { if (b.dataset.tm === "task") return gxNA("タスクペイン"); });
+  $("dlgTitle").outerHTML = `<div id="dlgCmd" class="dlgCmd"><select id="cmdSel"></select><button class="dots" title="">…</button><span id="dlgTitle" hidden></span></div>`;
+  $("cmdSel").onchange = () => openDlg($("cmdSel").value);
+  // 閉じる（左）・適用（右）の並び
+  const bt = $("dlgBtns"); bt.appendChild($("dlgApply")); bt.insertBefore($("dlgClose"), bt.firstChild);
+  gxSub(null);
+}
+function gxSub(key) {                         // 2 段目のタブ: 通常は メニュー/テーブル/グループ/作業/報告書、コマンド中は 節点/要素/境界/質量/荷重
+  const s = $("tmSub"); const cat = key && catOf(key);
+  if (key && cat) {
+    s.innerHTML = Object.keys(CMD_CAT).map(c => `<button class="${c === cat ? "sel" : ""}" data-cat="${c}">${c}</button>`).join("");
+    s.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => openDlg(CMD_CAT[b.dataset.cat][0][0]));
+    $("cmdSel").innerHTML = CMD_CAT[cat].map(([k, t]) => `<option value="${k}"${k === key ? " selected" : ""}>${t}</option>`).join("");
+  } else if (key) {
+    s.innerHTML = `<button class="sel">${esc(DLG[key].title)}</button>`;
+    $("cmdSel").innerHTML = `<option>${esc(DLG[key].title)}</option>`;
+  } else {
+    const w = gxLeftW === "dlg" ? "tree" : gxLeftW;
+    s.innerHTML = [["menu", "メニュー"], ["tables", "テーブル"], ["groups", "グループ"], ["tree", "作業"], ["report", "報告書"]].map(([k, t]) => `<button class="${k === w ? "sel" : ""}" data-l2="${k}">${t}</button>`).join("");
+    s.querySelectorAll("[data-l2]").forEach(b => b.onclick = () => { if (b.dataset.l2 === "report") return gxNA("報告書"); showLeft(b.dataset.l2); gxSub(null); });
+  }
+}
+
+// ================= 節点生成・要素生成（Gen NX と同じ入力画面。クリック配置＝CAD を内蔵） =================
+const ETYPES = [["BEAM", "一般梁/テーパー断面梁要素"], ["TRUSS", "トラス要素"], ["TENSTR", "引張専用要素"], ["COMPTR", "圧縮専用要素"],
+  ["PLATE", "板要素"], ["PSTRS", "平面応力要素"], ["PSTRN", "平面ひずみ要素"], ["AXISYM", "軸対称要素"], ["SOLID", "ソリッド要素"], ["WALL", "壁要素"]];
+const nextId = o => { const ks = Object.keys(o || {}).map(Number); return ks.length ? Math.max(...ks) + 1 : 1; };
+const gfs = (lg, inner) => `<fieldset class="gfs"><legend>${lg}</legend>${inner}</fieldset>`;
+const dots = id => `<button class="dots" id="f_${id}" type="button">…</button>`;
+function elemFig(t) {                         // 要素タイプの図（自作。Gen NX の図と同じ内容: 局所軸 x, y, z、N1, N2、Ref.）
+  const beam = t === "BEAM";
+  return `<svg viewBox="0 0 300 200" class="efig"><rect x="1" y="1" width="298" height="198" rx="4" fill="#fff" stroke="#d7dbe0"/>
+    ${beam ? `<path d="M90 160 L90 60 Q120 50 150 62 T210 58 L220 120 Z" fill="none" stroke="#9aa3ad" stroke-dasharray="3 3"/>` : ""}
+    <path d="M90 160 L220 120" stroke="#333" stroke-width="1.6"/><path d="M220 120 L268 104" stroke="#333"/><path d="M266 98 L272 103 L264 107" fill="#333"/>
+    <text x="272" y="100" font-size="12">x</text><path d="M90 160 L90 50" stroke="#333"/><path d="M86 56 L90 46 L94 56" fill="#333"/><text x="84" y="42" font-size="12">z</text>
+    <path d="M90 160 L44 140" stroke="#333"/><path d="M48 134 L40 138 L50 144" fill="#333"/><text x="30" y="136" font-size="12">y</text>
+    ${beam ? `<circle cx="150" cy="80" r="5" fill="#f5b400"/><text x="156" y="66" font-size="11">Ref.</text>` : ""}
+    <circle cx="90" cy="160" r="9" fill="#f5b400"/><circle cx="220" cy="120" r="9" fill="#f5b400"/><text x="80" y="188" font-size="12" fill="#c08000">N1</text><text x="212" y="148" font-size="12" fill="#c08000">N2</text></svg>`;
+}
+function gxNodeAddBuild(b) {
+  const L = uL();
+  b.innerHTML = `<div class="grow2"><label>開始節点番号　:</label><input id="f_nstart" class="ro" value="${nextId(model.nodes)}">${dots("nsd")}</div>`
+    + gfs("座標 (x,y,z)", `<div class="grow2"><input id="f_xyz" class="wide" value="0, 0, 0"><span class="u">${L}</span></div>`)
+    + gfs("コピー", `<div class="grow2"><label>回数 :</label><input id="f_n" type="number" min="0" value="0" class="spin"></div><div class="glab">距離 (dx,dy,dz) :</div><div class="grow2"><input id="f_dxyz" class="wide" value="0, 0, 0"><span class="u">${L}</span></div>`)
+    + `<div class="grow2 chkrow">${chk("merge", "重複節点のマージ", true)}${dots("mgd")}</div><div class="grow2 chkrow">${chk("split", "交差点で要素分割", true)}${dots("spd")}</div>`
+    + `<div class="ghint">モデル上をクリックしても節点を打てます（左下のスナップが効く）。座標の入力: ${L}</div>`;
+  const xyz = t => { const a = String(t).split(/[,\s]+/).filter(Boolean).map(Number); if (a.length !== 3 || a.some(v => !isFinite(v))) throw new Error("座標は x, y, z の 3 つ"); return a.map(toL); };
+  setTimeout(() => { F("xyz").focus(); F("xyz").select(); }, 0);
+  cadBegin("point");
+  return { apply: wrap(async () => { const d = xyz(val("dxyz"));
+    await cmd("node_add", { coords: [xyz(val("xyz"))], merge: F("merge").checked, split: F("split").checked, copy: { n: num("n"), dx: d[0], dy: d[1], dz: d[2] } });
+    F("nstart").value = nextId(model.nodes); }) };
+}
+function gxElemAddBuild(b) {
+  const L = uL(); const m0 = firstKey(model.materials), s0 = firstKey(model.sections);
+  const opts = (o, v) => Object.entries(o || {}).map(([k, x]) => `<option value="${k}"${String(k) === String(v) ? " selected" : ""}>${esc(x.name)}</option>`).join("");
+  b.innerHTML = gfs("開始番号", `<div class="grow2"><label>節点番号 :</label><input id="f_nstart" class="ro" value="${nextId(model.nodes)}">${dots("nsd")}</div>`
+      + `<div class="grow2"><label>要素番号 :</label><input id="f_estart" class="ro" value="${nextId(Object.fromEntries(model.elements.map(e => [e.id, 1])))}">${dots("esd")}</div>`)
+    + gfs("要素タイプ", `<select id="f_ctype" class="wide">${ETYPES.map(([k, t]) => `<option value="${k}">${t}</option>`).join("")}</select><div id="f_fig">${elemFig("BEAM")}</div>`)
+    + gfs("材料", `<div class="grow3"><span>番号</span><span>名称</span></div><div class="grow3"><input id="f_cmatn" class="num" value="${m0}"><select id="f_cmat">${opts(model.materials, m0)}</select>${dots("matd")}</div>`)
+    + gfs("断面", `<div class="grow3"><span>番号</span><span>名称</span></div><div class="grow3"><input id="f_csecn" class="num" value="${s0}"><select id="f_csec">${opts(model.sections, s0)}</select>${dots("secd")}</div>`)
+    + gfs("断面の向き", `<div class="grow2">${radios("ori", [["beta", "β-角度"], ["ref", "参照点"], ["vec", "参照ベクトル"]], "beta")}</div><div class="grow2"><input id="f_cang" class="wide" value="0"><span class="u">[deg]</span></div>`)
+    + `<div class="grow2 chkrow">${chk("ortho", "直交", !!CAD.orthoOn)}</div>`
+    + gfs("交差分割", `<div class="grow2">${chk("isn", "節点", true)}${chk("ise", "要素", CAD.splitCross)}</div>`)
+    + gfs("構成節点", `<div class="grow2"><select id="f_cmode"><option value="xyz">x,y,z</option><option value="node">節点番号</option></select><input id="f_conn" class="wide" placeholder="例 0,0,0（Enter で 1 点）"><button class="en" id="f_en" type="button">En</button></div>`)
+    + `<div class="ghint">モデル上でクリックしていくと連続して作れます（Shift: 直交 X/Y/Z、Ctrl: 鉛直、右クリック・Enter: 区切る、Esc: 終了）。数字を打つと左下のコマンドラインに入ります。</div>`
+    + (Object.keys(model.sections || {}).length ? "" : `<div class="ghint warn">断面がありません。材料/断面 → 断面 で作ってください。</div>`);
+  const sync = (n, s) => { F(n).onchange = () => { F(s).value = F(n).value; }; F(s).onchange = () => { F(n).value = F(s).value; }; };
+  sync("cmatn", "cmat"); sync("csecn", "csec");
+  F("matd").onclick = () => openDlg("material"); F("secd").onclick = () => openDlg("section");
+  F("ctype").onchange = () => { F("fig").innerHTML = elemFig(val("ctype")); if (!["BEAM", "TRUSS", "TENSTR", "COMPTR"].includes(val("ctype"))) msg(`「${esc(F("ctype").selectedOptions[0].textContent)}」はまだ作れません（線要素だけ）。`, "w"); };
+  document.querySelectorAll("input[name=f_ori]").forEach(r => r.onchange = () => { if (radioVal("ori") !== "beta") { msg("断面の向きの「参照点」「参照ベクトル」はまだありません。β-角度で入れてください。", "w"); document.querySelector("input[name=f_ori][value=beta]").checked = true; } });
+  F("ortho").onchange = () => { CAD.orthoOn = F("ortho").checked; const o = $("osOrtho"); if (o) o.checked = CAD.orthoOn; };
+  F("ise").onchange = () => { CAD.splitCross = F("ise").checked; };
+  const conn = async () => {
+    const t = val("conn").trim(); if (!t) return; F("conn").value = "";
+    if (val("cmode") === "node") { const ids = parseIds(t.replace(/,/g, " ")); if (ids.length < 2) throw new Error("節点番号を 2 つ以上（例 1, 2）");
+      for (let i = 0; i + 1 < ids.length; i++) await cmd("elem_add", Object.assign(gxEOpts(), { pairs: [[ids[i], ids[i + 1]]] })); return; }
+    await cadTyped(t);
+  };
+  F("en").onclick = () => conn().catch(e => { msg("入力: " + esc(e.message), "e"); });
+  F("conn").onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); ev.stopPropagation(); F("en").click(); } };
+  cadBegin("line");
+  return { apply: wrap(conn) };
+}
+function gxEOpts() { const t = val("ctype") || "BEAM"; if (!["BEAM", "TRUSS", "TENSTR", "COMPTR"].includes(t)) throw new Error("この要素タイプはまだ作れません（線要素だけ）");
+  return { type: t, mat: +val("cmat"), sec: +val("csec"), angle: num("cang"), split_nodes: F("isn") ? F("isn").checked : true, split_cross: F("ise") ? F("ise").checked : CAD.splitCross,
+    nstart: val("nstart") || undefined, estart: val("estart") || undefined }; }
+// CAD ツールを入力画面から始める（cad.js の cadStart は CAD モデリング画面を開くので使わない）
+function cadBegin(tool) { CAD.tool = tool; CAD.anchor = null; CAD.snap = null; pickMode = { cad: true, hint: "" }; cadPrompt(); drawExtras(); requestRender(); }
+
+// ================= 結果の表示（Gen NX: 結果 > 反力・変形・断面力・応力度 の入力画面） =================
+const lcSel = () => `<select id="f_lc" class="wide">${[...$("lcSelect").options].map(o => `<option value="${esc(o.value)}"${o.value === $("lcSelect").value ? " selected" : ""}>${esc(o.textContent)}</option>`).join("")}</select>`;
+const legacyOpts = id => [...$(id).options].map(o => [o.value, o.textContent]);
+function setLegacy(id, v) { const e = $(id); if (!e) return; if (e.type === "checkbox") e.checked = v; else e.value = v; (e.onchange || e.oninput || (() => { }))(); }
+async function applyLc() { if (val("lc") !== $("lcSelect").value) { $("lcSelect").value = val("lc"); $("lcSelect").onchange(); } if (!model.analyzed) msg("解析結果がありません。解析実行（F5）してください。", "w"); }
+Object.assign(DLG, {
+  projStatus: { title: "プロジェクト入力状況", build(b) {
+    const L = model.loads || { cases: {} };
+    b.innerHTML = gfs("モデル", `<table class="gst">${[["節点", Object.keys(model.nodes).length], ["要素", model.elements.length], ["材料", Object.keys(model.materials || {}).length], ["断面", Object.keys(model.sections || {}).length],
+      ["支持条件", Object.keys(model.supports || {}).length], ["層", (model.stories || []).length], ["荷重ケース", Object.keys(L.cases || {}).length], ["荷重組合せ", Object.keys(model.combos || {}).length]].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`);
+    return {}; } },
+  display: { title: "ディスプレイ", build(b) {
+    b.innerHTML = gfs("節点・要素", chk("d_nid", "節点番号", $("chkNodeIds").checked) + chk("d_eid", "要素番号", $("chkElemIds").checked) + chk("d_sec", "断面名", $("chkSecName").checked) + chk("d_nodes", "節点表示", GXS.nodes))
+      + gfs("境界条件・荷重", chk("d_bnd", "境界条件", $("chkBndr").checked) + chk("d_ax", "要素座標軸", $("chkAxes").checked) + chk("d_ld", "荷重", $("chkLoads").checked) + chk("d_lv", "荷重値", $("chkLoadVal").checked))
+      + gfs("表示する荷重", lcSel())
+      + gfs("描画", chk("d_hid", "隠線除去表示", GXS.hidden) + chk("d_shr", "要素縮小表示", GXS.shrink) + chk("d_per", "透視図", GXS.persp) + chk("d_frc", "軸力で色分け", $("chkForce").checked));
+    return { apply: async () => { setLegacy("chkNodeIds", F("d_nid").checked); setLegacy("chkElemIds", F("d_eid").checked); setLegacy("chkSecName", F("d_sec").checked);
+      setLegacy("chkBndr", F("d_bnd").checked); setLegacy("chkAxes", F("d_ax").checked); setLegacy("chkLoads", F("d_ld").checked); setLegacy("chkLoadVal", F("d_lv").checked); setLegacy("chkForce", F("d_frc").checked);
+      GXS.nodes = F("d_nodes").checked; GXS.hidden = F("d_hid").checked; GXS.shrink = F("d_shr").checked; const p = F("d_per").checked; saveGXS();
+      if (p !== GXS.persp) GXFN.tglPersp(); await applyLc(); drawAll(); gxSyncState(); } };
+  } },
+  rReact: { title: "反力/モーメント", build(b) {
+    b.innerHTML = gfs("荷重ケース/荷重組合せ", lcSel()) + gfs("成分", `<select id="f_rc" class="wide">${legacyOpts("reactComp").map(([v, t]) => `<option value="${v}"${v === $("reactComp").value ? " selected" : ""}>${t}</option>`).join("")}</select>`)
+      + gfs("表示タイプ", chk("r_on", "反力の矢印", $("chkReactions").checked) + chk("r_val", "数値", true));
+    return { apply: async () => { await applyLc(); setLegacy("reactComp", val("rc")); setLegacy("chkReactions", F("r_on").checked); } };
+  } },
+  rDeform: { title: "変形図", build(b) {
+    b.innerHTML = gfs("荷重ケース/荷重組合せ", lcSel()) + gfs("成分", `<select id="f_dc" class="wide">${legacyOpts("dispComp").map(([v, t]) => `<option value="${v}"${v === $("dispComp").value ? " selected" : ""}>${t}</option>`).join("")}</select>`)
+      + gfs("表示タイプ", chk("d_on", "変形図", $("chkDeformed").checked) + chk("d_val", "数値", $("chkDispVal").checked) + `<div class="grow2"><label>変形の倍率</label><input id="f_ds" type="number" class="num" value="${$("scale").value}"></div>`);
+    return { apply: async () => { await applyLc(); setLegacy("dispComp", val("dc")); setLegacy("chkDeformed", F("d_on").checked); setLegacy("chkDispVal", F("d_val").checked); $("scale").value = val("ds"); $("scale").oninput(); } };
+  } },
+  rForce: { title: "梁要素の断面力図", build(b) {
+    const comps = legacyOpts("diagComp").filter(([v]) => !["sigma", "tau"].includes(v));
+    b.innerHTML = gfs("荷重ケース/荷重組合せ", lcSel()) + gfs("成分", `<select id="f_fc" class="wide">${comps.map(([v, t]) => `<option value="${v}"${v === $("diagComp").value ? " selected" : ""}>${t}</option>`).join("")}</select>`)
+      + gfs("表示タイプ", chk("f_val", "数値", $("chkDiagVal").checked) + `<div class="grow2"><label>図の大きさ</label><input id="f_fs" type="number" class="num" value="${$("diagScale").value}"></div>`);
+    return { apply: async () => { await applyLc(); setLegacy("diagComp", val("fc")); setLegacy("chkDiagVal", F("f_val").checked); $("diagScale").value = val("fs"); $("diagScale").oninput(); } };
+  } },
+  rStress: { title: "梁要素の応力度", build(b) {
+    b.innerHTML = gfs("荷重ケース/荷重組合せ", lcSel()) + gfs("成分", `<select id="f_sc" class="wide"><option value="sigma">σ（軸＋曲げ）</option><option value="tau">τ（せん断）</option></select>`)
+      + gfs("表示タイプ", chk("s_val", "数値", $("chkDiagVal").checked));
+    return { apply: async () => { await applyLc(); setLegacy("diagComp", val("sc")); setLegacy("chkDiagVal", F("s_val").checked); } };
+  } },
+  rContour: { title: "変位等高線", build(b) {
+    b.innerHTML = gfs("荷重ケース/荷重組合せ", lcSel()) + gfs("成分", `<select id="f_cc" class="wide"><option value="D">DXYZ</option><option value="DX">DX</option><option value="DY">DY</option><option value="DZ">DZ</option></select>`);
+    return { apply: async () => { await applyLc(); setLegacy("dispComp", val("cc")); setLegacy("chkDeformed", true); } };
+  } },
+  rMode: { title: "固有モード形状", build(b) {
+    b.innerHTML = gfs("モード", `<select id="f_md" class="wide">${legacyOpts("modeSelect").map(([v, t]) => `<option value="${v}">${t}</option>`).join("") || "<option>（固有値解析をしてください）</option>"}</select>`)
+      + gfs("表示", chk("m_an", "アニメーション", $("chkAnimate").checked));
+    return { apply: async () => { if (!$("modeSelect").options.length) { msg("固有値解析の結果がありません。解析 → 固有値解析 で設定して解析実行してください。", "w"); return; }
+      setLegacy("modeSelect", val("md")); setLegacy("chkAnimate", F("m_an").checked); } };
+  } },
+  gennxLink: { title: "API（Gen NX と接続）", build(b) {
+    b.innerHTML = gfs("開いている Gen NX", `<div class="btnrow col"><button id="f_gr">Gen NX から読込</button><button id="f_gp">Gen NX へ送る（空のモデルのときだけ）</button><button id="f_gc">Gen NX の結果と比較</button></div>`)
+      + `<div class="ghint">MIDAS API（MAPI-Key は保管庫）で、このPCで開いている Gen NX とつなぎます。</div>`;
+    F("gr").onclick = () => $("btnGxRead").click(); F("gp").onclick = () => $("btnGxPush").click(); F("gc").onclick = () => $("btnGxCompare").click();
+    return {}; } },
+});
+DLG.nodeAdd = { title: "節点生成", keep: true, build: gxNodeAddBuild };
+DLG.elemAdd = { title: "要素生成", keep: true, build: gxElemAddBuild };
+
+// ================= 直交に Z 方向（Shift またはチェック「直交」: 直前の点から X・Y・Z のうちカーソルに近い軸の向き） =================
+function gxOrtho(mx, my) {
+  const A = V(CAD.anchor); const ray = cursorRay(mx, my); const g = wgrid(); let best = null;
+  for (const [nm, ax] of [["X", new THREE.Vector3(1, 0, 0)], ["Y", new THREE.Vector3(0, 1, 0)], ["Z", new THREE.Vector3(0, 0, 1)]]) {
+    const c = closestSegSeg(A, A.clone().add(ax), ray.origin, ray.origin.clone().add(ray.direction)); if (!c) continue;
+    const s = scr(c.pa.toArray()); const d = Math.hypot(s[0] - mx, s[1] - my);
+    if (!best || d < best.d) best = { d, nm, ax, L: c.s };
+  }
+  if (!best) return null;
+  let L = best.L; const st = (g.pon && g.pdx > 0) && CAD.osnap.grid ? g.pdx : 0; if (st) L = Math.round(L / st) * st;
+  return { t: "ortho", d: 0, p: A.clone().addScaledVector(best.ax, L).toArray(), axis: best.nm };
+}
+
+// ================= 組み込み =================
+window.addEventListener("load", () => {
+  gxBuildLeft();
+  // 上のリボン・タブ
+  document.querySelectorAll(".gtab").forEach(t => t.onclick = () => {
+    document.querySelectorAll(".gtab").forEach(x => x.classList.toggle("sel", x === t));
+    document.querySelectorAll(".gpanel").forEach(p => p.classList.toggle("show", p.dataset.gt === t.dataset.gt)); gxCloseDD(); });
+  document.querySelectorAll(".gb").forEach(b => b.onclick = e => {
+    e.stopPropagation(); const w = b.parentElement; const dd = w.querySelector(".gdd");
+    if (b.classList.contains("dis")) return;
+    if (dd) { const was = dd.classList.contains("open"); gxCloseDD(); if (was) return; dd.classList.add("open"); b.classList.add("open");
+      const r = b.getBoundingClientRect(); dd.style.left = Math.min(r.left, window.innerWidth - dd.offsetWidth - 4) + "px"; dd.style.top = r.bottom + "px"; return; }
+    gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
+  document.querySelectorAll(".gdi").forEach(b => b.onclick = e => { e.stopPropagation(); if (b.classList.contains("dis")) return; gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
+  document.querySelectorAll(".qb").forEach(b => b.onclick = () => gxRun(b.dataset.a, b.dataset.l));
+  document.addEventListener("click", e => { if (!e.target.closest(".gbw") && !e.target.closest(".gfmenu") && !e.target.closest("#gHam")) gxCloseDD(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") gxCloseDD(); });
+  // ≡▾（ファイル）
+  const fm = document.createElement("div"); fm.className = "gfmenu";
+  fm.innerHTML = [["新規プロジェクト", "dlg:fileNew"], ["プロジェクトを開く", "dlg:fileOpen"], ["保存", "fn:save"], ["名前を付けて保存", "dlg:fileSave"], "-", ["外部ファイル読み込み（MIDAS MGT）", "dlg:fileImport"],
+    ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["例題を開く", "dlg:fileDemo"], "-", ["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]]
+    .map(x => x === "-" ? "<hr>" : `<button data-a="${x[1]}" data-l="${x[0]}">${x[0]}</button>`).join("");
+  document.body.appendChild(fm);
+  fm.querySelectorAll("button").forEach(b => b.onclick = () => { gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
+  $("gHam").onclick = e => { e.stopPropagation(); const was = fm.classList.contains("open"); gxCloseDD(); if (was) return; const r = $("gHam").getBoundingClientRect(); fm.style.left = r.left + "px"; fm.style.top = r.bottom + "px"; fm.classList.add("open"); };
+  // 番号で選択（Gen NX のツールバーの「選択された節点／要素の数」の欄）
+  for (const [id, kind] of [["qN", "n"], ["qE", "e"]]) $(id).onkeydown = ev => { if (ev.key !== "Enter") return; ev.preventDefault();
+    const ids = parseIds($(id).value); pushSel(); if (kind === "n") ids.filter(k => model.nodes[k]).forEach(k => sel.nodes.add(k));
+    else { const es = new Set(model.elements.map(e => e.id)); ids.filter(k => es.has(k)).forEach(k => sel.elems.add(k)); } selChanged(); $(id).blur(); };
+  // 開く・閉じる（ツリーメニューの 2 段目を切り替え、要素生成・節点生成の CAD を止める）
+  const od = openDlg; openDlg = function (key) {                    // eslint-disable-line no-func-assign
+    if (CAD.tool) { CAD.tool = null; CAD.anchor = null; CAD.snap = null; if (pickMode && pickMode.cad) pickMode = null; cadDraw(); cadPrompt(); }
+    od(key); if (DLG[key]) { gxSub(key); } };
+  const cd = closeDlg; closeDlg = function () { if (CAD.tool) cadStop(); cd(); gxSub(null); };   // eslint-disable-line no-func-assign
+  $("dlgClose").onclick = () => closeDlg();
+  const sl = showLeft; showLeft = function (w) { gxLeftW = w; sl(w); if (w !== "dlg") gxSub(null); };   // eslint-disable-line no-func-assign
+  // Esc: 描きかけがあれば区切るだけ、無ければ入力画面を閉じる（要素生成・節点生成の間はクリックで置ける）
+  const cs = cadStop; cadStop = function () {                       // eslint-disable-line no-func-assign
+    if (curKey === "elemAdd" || curKey === "nodeAdd") { if (CAD.anchor) { CAD.anchor = null; cadPrompt(); cadDraw(); return; } CAD.tool = null; closeDlg(); return; }
+    cs(); };
+  // クリックで置いたら入力欄（座標・開始番号）も更新
+  const cp = cadPlace; cadPlace = async function (p) {              // eslint-disable-line no-func-assign
+    await cp(p);
+    if (curKey === "nodeAdd" && F("xyz")) { F("xyz").value = p.map(v => nf(Number(cL(v).toFixed(6)))).join(", "); F("nstart").value = nextId(model.nodes); }
+    if (curKey === "elemAdd" && F("estart")) { F("nstart").value = nextId(model.nodes); F("estart").value = nextId(Object.fromEntries(model.elements.map(e => [e.id, 1]))); } };
+  const snap0 = cadSnap; cadSnap = function (mx, my) {               // eslint-disable-line no-func-assign
+    const s = snap0(mx, my); if (s && s.t === "ortho" && CAD.anchor) return gxOrtho(mx, my) || s; return s; };
+  SNAPNAME.ortho = "直交";
+  const cdraw = cadDraw; cadDraw = function () { cdraw(); const s = CAD.snap; if (CAD.tool && s && s.t === "ortho" && s.axis) { const t = document.querySelector("#cadSvg text"); if (t) t.textContent = t.textContent.replace("直交", `直交 ${s.axis}`); } };   // eslint-disable-line no-func-assign
+  // 描画: アクティブ・節点表示・隠線除去
+  const dm = drawModel; drawModel = function () {                    // eslint-disable-line no-func-assign
+    gxWithActive(() => {
+      dm();
+      if (!GXS.nodes) G.model.children.filter(o => o.isPoints).forEach(o => { G.model.remove(o); o.geometry.dispose(); o.material.dispose(); });
+      const lines = G.model.children.find(o => o.isLineSegments);
+      if (GXS.shrink && lines) {                                     // 要素縮小表示: 線を両端から 10% ずつ縮める
+        const a = lines.geometry.attributes.position.array;
+        for (let i = 0; i < a.length; i += 6) for (let k = 0; k < 3; k++) { const p = a[i + k], q = a[i + 3 + k]; a[i + k] = p + (q - p) * 0.1; a[i + 3 + k] = q - (q - p) * 0.1; }
+        lines.geometry.attributes.position.needsUpdate = true; }
+      if (GXS.hidden) { gxLights(); const s = gxSolids(); if (s) { G.model.add(s); if (lines) { lines.material.transparent = true; lines.material.opacity = 0.3; } } }
+    }); };
+  for (const nm of ["drawLoads", "drawDeformed", "drawDiagram", "drawReactions", "buildOverlay"]) { const f = window[nm]; if (typeof f === "function") window[nm] = function (...a) { return gxWithActive(() => f(...a)); }; }
+  if (typeof pickElemAt === "function") { const pe = pickElemAt; pickElemAt = function (...a) { return gxWithActive(() => pe(...a)); }; }   // eslint-disable-line no-func-assign
+  // 視点: 平行投影（Gen NX の既定）を保つ
+  const sv = setView; setView = function (k) { GXFN._prev = [camera.position.clone(), controls.target.clone()]; const p = GXS.persp; GXS.persp = true; camera.fov = FOV_PERSP; sv(k); GXS.persp = p; gxApplyPersp(true); };   // eslint-disable-line no-func-assign
+  const up = controls.update.bind(controls); controls.update = function () { gxClip(); up(); };
+  // 選択数をツールバーの欄に
+  const sc = selChanged; selChanged = function () { sc(); $("qN").placeholder = `${sel.nodes.size}`; $("qE").placeholder = `${sel.elems.size}`; };   // eslint-disable-line no-func-assign
+  // モデルを読んだら状態を合わせる
+  const am = applyModel; applyModel = function (r) { const keepAct = ACT; am(r); if (keepAct) { ACT = { nodes: new Set([...keepAct.nodes].filter(k => model.nodes[k])), elems: new Set([...keepAct.elems].filter(k => model.elements.some(e => e.id === k))) }; } gxSyncState(); };   // eslint-disable-line no-func-assign
+  // ステータスバーの「選択」表示を Gen NX と同じ書き方に
+  gxSyncState();
+});

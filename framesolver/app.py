@@ -22,6 +22,8 @@ if getattr(_sys, "frozen", False):          # PyInstaller の .exe（web フォ�
 else:
     WEB = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"))
 
+GENNX_SVG = os.environ.get("FS_GENNX_SVG", r"C:\Program Files\MIDAS\MIDAS GEN NX\SVG")
+
 LOCK = threading.RLock()
 STATE = {"model": None, "name": "(未読込)", "report": None, "results": None, "path": None, "hist": None}
 
@@ -350,7 +352,19 @@ def make_handler():
             if p == "/api/export":
                 raw = json.dumps(P.to_dict(STATE["model"]), ensure_ascii=False, indent=1).encode("utf-8")
                 return self._send(200, raw=raw, ctype="application/json")
+            if p.startswith("/gxicon/"):
+                return self._gxicon(p[len("/gxicon/"):])
             return self._static(p)
+
+        def _gxicon(self, rel):
+            # リボンのアイコンは、このPCに入っている Gen NX の SVG をその場で読む（リポジトリには入れない）。
+            # Gen NX が無いPCでは 404 → 画面側が自作の線画に切り替える。
+            from urllib.parse import unquote
+            base = os.path.normpath(GENNX_SVG)
+            path = os.path.normpath(os.path.join(base, unquote(rel).replace("/", os.sep)))
+            if not path.startswith(base + os.sep) or not path.lower().endswith(".svg") or not os.path.isfile(path):
+                return self._send(404, {"message": "not found"})
+            self._send(200, raw=open(path, "rb").read(), ctype="image/svg+xml")
 
         def do_POST(self):
             with LOCK:

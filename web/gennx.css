@@ -1,0 +1,126 @@
+/* Gen NX と同じ見た目（色は 2026-12-01 にこのPCの Gen NX の画面から拾った: タイトル・タブ #21272a、リボン #343a3f、
+   ツールバー #434950、ツリー #e9ebef、ステータスバー #d5d9de、強調の赤 #e0335c） */
+#app { grid-template-rows: 30px 34px 112px 36px minmax(0, 1fr) 26px; }
+body { font-family: "Meiryo UI", "Yu Gothic UI", "Segoe UI", sans-serif; }
+
+/* タイトルバー（Gen NX: ロゴとタイトルだけ） */
+#titlebar { background: #21272a; color: #c9ced4; font-size: 13px; height: 30px; }
+#titlebar .logo { background: #e0335c; font-size: 9px; padding: 2px 3px; }
+#titlebar .qbtn { display: none; }
+
+/* メニュータブ */
+#menubar { background: #21272a; padding-left: 0; gap: 0; align-items: stretch; overflow: hidden; }
+.gham { background: transparent; color: #e8eaed; border: 0; width: 46px; font-size: 20px; cursor: pointer; line-height: 1; padding: 0; }
+.gham .car { font-size: 9px; vertical-align: 4px; margin-left: 1px; }
+.gham:hover { background: #343a3f; }
+.gtab { background: transparent; color: #c9ced4; border: 0; padding: 0 17px; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.gtab:hover { color: #fff; }
+.gtab.sel { background: #343a3f; color: #fff; font-weight: 700; }
+.gfill { flex: 1; }
+.gcap { display: flex; gap: 14px; color: #c9ced4; align-items: center; padding: 0 14px; font-size: 14px; }
+
+/* リボン */
+#ribbon { background: #343a3f; color: #e8eaed; border: 0; display: flex; overflow-x: auto; overflow-y: hidden; z-index: 30; }
+#ribbon::-webkit-scrollbar { height: 5px; } #ribbon::-webkit-scrollbar-thumb { background: #5b636b; }
+.gside { flex: none; width: 46px; background: #21272a; color: #e8eaed; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 13px; line-height: 1.05; }
+.gpanel { display: none; height: 100%; }
+.gpanel.show { display: flex; }
+.ggroup { display: flex; flex-direction: column; border-right: 1px solid #4b5259; padding: 4px 3px 0; flex: none; }
+.gitems { display: flex; align-items: flex-start; flex: 1; gap: 0; }
+.glabel { text-align: center; color: #a3aab1; font-size: 12px; height: 20px; line-height: 18px; white-space: nowrap; }
+.gbw { position: relative; flex: none; }
+.gb { display: flex; flex-direction: column; align-items: center; background: transparent; border: 0; color: #e8eaed; cursor: pointer; padding: 4px 5px 2px; min-width: 48px; height: 86px;
+  font-size: 12.5px; line-height: 1.22; font-family: inherit; text-align: center; white-space: nowrap; border-radius: 0; }
+.gb:hover, .gb.open { background: #4a5158; }
+.gb .gi { width: 28px; height: 28px; flex: none; margin: 2px 0 4px; }
+.gb .gl { display: block; }
+.gb .gar { display: block; font-size: 11px; line-height: 7px; color: #c9ced4; margin-top: 1px; }
+.gb.dis { color: #6f777f; cursor: default; } .gb.dis .gi { opacity: .35; } .gb.dis:hover { background: transparent; }
+.gb.big { background: #e0335c; min-width: 150px; height: 100%; justify-content: center; font-size: 13px; }
+.gb.big:hover, .gb.big.open { background: #ea4b70; }
+.gb.big .gi { width: 34px; height: 34px; }
+.gb.on, .qb.on { background: #e0335c !important; }
+.gi.none, .gi.fb { display: inline-block; width: 28px; height: 28px; background: none; }
+.gi.fb { border: 1.5px solid #8fa5c2; border-radius: 4px; box-sizing: border-box; }
+.gcode { display: flex; flex-direction: column; justify-content: center; padding: 6px 8px; gap: 4px; height: 86px; }
+.gcode .gcl { color: #e8eaed; font-size: 12.5px; }
+.gcode select { background: #fff; color: #222; border: 1px solid #8a9199; font-size: 12.5px; padding: 2px 4px; min-width: 150px; }
+
+/* ▾ の中身（Gen NX: 暗い背景にアイコン＋文字） */
+.gdd, .gfmenu { display: none; position: fixed; z-index: 60; background: #21272a; border: 1px solid #3d4449; padding: 3px 0; min-width: 160px; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+.gdd.open, .gfmenu.open { display: block; }
+.gdi, .gfmenu button { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; color: #e8eaed; font-size: 13px; padding: 4px 18px 4px 10px; cursor: pointer; text-align: left; white-space: nowrap; font-family: inherit; }
+.gdi .gi { width: 22px; height: 22px; flex: none; }
+.gdi:hover, .gfmenu button:hover { background: #3a4248; }
+.gdi.dis { color: #6f777f; cursor: default; } .gdi.dis .gi { opacity: .35; } .gdi.dis:hover { background: transparent; }
+.gdi.on { background: #4a2533; } .gdi.on .gi { background: #e0335c; border-radius: 2px; }
+.gdd hr, .gfmenu hr { border: 0; border-top: 1px solid #4b5259; margin: 3px 8px; }
+.gfmenu button { padding: 6px 18px; }
+
+/* クイックアクセスツールバー（リボンの下の段） */
+#qbar { background: #434950; display: flex; align-items: center; gap: 0; padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; z-index: 29; }
+.qb { flex: none; width: 34px; height: 32px; display: flex; align-items: center; justify-content: center; background: transparent; border: 0; cursor: pointer; padding: 0; border-radius: 2px; }
+.qb .gi { width: 24px; height: 24px; margin: 0; }
+.qb:hover { background: #57606a; }
+.qsep { flex: none; width: 1px; height: 22px; background: #5f6870; margin: 0 6px; }
+.qcombo { flex: none; width: 140px; height: 24px; margin: 0 4px; font-size: 12px; border: 1px solid #8a9199; border-radius: 2px; padding: 1px 6px; background: #fff; }
+.qcombo::placeholder { color: #333; }
+
+/* ツリーメニュー（左） */
+#left { background: #e9ebef; border-right: 1px solid #c3c8ce; }
+.tmTitle { background: #21272a; color: #e8eaed; font-size: 13px; padding: 4px 8px; display: flex; justify-content: space-between; flex: none; }
+.tmPin { color: #c9ced4; font-size: 11px; }
+.tmTabs, .tmSub { display: flex; gap: 2px; padding: 0 6px; background: #e9ebef; flex: none; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.tmTabs button, .tmSub button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 7px 8px 5px; font-size: 13.5px; color: #333; cursor: pointer; font-family: inherit; }
+.tmTabs button.sel, .tmSub button.sel { font-weight: 700; border-bottom-color: #222; color: #000; }
+.tmTabs { border-bottom: 1px solid #d3d7dc; }
+.tmSub { border-bottom: 1px solid #d3d7dc; }
+#tree, #menuTree, #tableTree, #groupTree { background: #e9ebef; }
+.tnode { padding: 7px 8px 7px calc(10px + var(--lv) * 18px); font-size: 13px; }
+.tnode:hover { background: #dde1e6; }
+.tnode .tw { color: #888; }
+
+/* 入力画面（Gen NX: 上にコマンドの選択、グループ枠、下に「閉じる」「適用」） */
+#dlg { background: #e9ebef; }
+.dlgCmd { display: flex; gap: 6px; padding: 10px 8px 6px; flex: none; }
+.dlgCmd select { flex: 1; height: 30px; font-size: 14px; border: 1px solid #b9bfc6; border-radius: 3px; background: #fff; padding: 0 6px; font-family: inherit; }
+.dots { flex: none; min-width: 30px; height: 30px; border: 0; border-radius: 3px; background: #9aa2ab; color: #fff; font-size: 14px; cursor: pointer; line-height: 1; padding: 0 6px; }
+.dots:hover { background: #868f99; }
+#dlgBody { padding: 4px 8px 8px; font-size: 13.5px; }
+#dlgBtns { gap: 10px; padding: 12px 8px; background: #e9ebef; border-top: 1px solid #d3d7dc; }
+#dlgBtns .dbtn { height: 40px; font-size: 15px; border-radius: 3px; }
+#dlgClose { background: #fff; border: 1px solid #9aa2ab; color: #222; }
+#dlgApply { background: #3d444b; border: 1px solid #3d444b; color: #fff; font-weight: 400; }
+#dlgApply:hover { background: #2f353b; }
+fieldset.gfs { border: 1px solid #d0d4da; border-radius: 4px; padding: 6px 10px 10px; margin: 8px 0; background: #e9ebef; }
+fieldset.gfs legend { color: #444; font-size: 13.5px; padding: 0 4px; }
+.grow2 { display: flex; align-items: center; gap: 6px; margin: 5px 0; }
+.grow2 > label:first-child { flex: 1; color: #333; white-space: nowrap; }
+.grow2 input.ro { width: 84px; height: 30px; background: #dde1e6; border: 1px solid #c3c8ce; border-radius: 3px; padding: 0 8px; color: #555; font-size: 14px; }
+.grow2 input.wide, select.wide { flex: 1; min-width: 0; height: 30px; border: 1px solid #b9bfc6; border-radius: 3px; padding: 0 8px; font-size: 14px; background: #fff; font-family: inherit; }
+select.wide { width: 100%; }
+.grow2 input.spin { width: 120px; height: 30px; border: 1px solid #b9bfc6; border-radius: 3px; padding: 0 8px; font-size: 14px; }
+.grow2 .u { color: #444; min-width: 26px; }
+.glab { margin: 6px 0 2px; color: #333; }
+.chkrow { justify-content: space-between; }
+.chkrow .chk2, .grow2 .chk2 { font-size: 13.5px; }
+.chk2 input { accent-color: #1f6fe0; width: 15px; height: 15px; }
+.grow3 { display: grid; grid-template-columns: 72px 1fr 30px; gap: 6px; align-items: center; margin: 3px 0; color: #333; }
+.grow3 input.num, .grow3 select { height: 30px; border: 1px solid #b9bfc6; border-radius: 3px; padding: 0 6px; font-size: 14px; background: #fff; min-width: 0; font-family: inherit; }
+.grow3 input.num { text-align: right; }
+input.num { height: 28px; border: 1px solid #b9bfc6; border-radius: 3px; padding: 0 6px; width: 90px; }
+.efig { width: 100%; height: auto; margin-top: 8px; }
+.en { flex: none; height: 30px; min-width: 34px; border: 1px solid #9aa2ab; background: #fff; border-radius: 3px; cursor: pointer; }
+.ghint { color: #5b636b; font-size: 12px; line-height: 1.55; margin: 8px 2px; }
+.ghint.warn { color: #b45309; }
+.btnrow.col { flex-direction: column; } .btnrow.col button { padding: 6px; font-size: 13px; }
+table.gst td { padding: 3px 12px 3px 2px; } table.gst td:last-child { text-align: right; font-weight: 600; }
+#f_cmode { height: 30px; border: 1px solid #b9bfc6; border-radius: 3px; font-size: 13px; }
+
+/* モデルビューのタブ・メッセージ・ステータスバー */
+#viewtabs { background: #e9ebef; }
+.vtab { background: #f5f5f5; border-color: #d3d7dc; font-weight: 700; color: #333; }
+#btabs { background: #21272a; }
+#bottom { background: #e9ebef; }
+#statusbar { background: #d5d9de; border-top: 1px solid #c3c8ce; }
+.split { background: #d3d7dc; }
