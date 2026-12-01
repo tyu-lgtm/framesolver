@@ -108,7 +108,7 @@ def main():
     api = Api()
     if not api._start_server():
         raise SystemExit("計算サーバーが起動しません")
-    title = "framesolver" + ("" if FROZEN else "（最新版）")
+    title = "framesolver" + ("（テスト版）" if FROZEN else "（最新版）")
     api._window = webview.create_window(title, f"http://127.0.0.1:{api._port}/", js_api=api,
                                        width=1500, height=900, min_size=(1100, 700), maximized=True,
                                        text_select=True)

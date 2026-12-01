@@ -25,7 +25,12 @@ else:
 GENNX_SVG = os.environ.get("FS_GENNX_SVG", r"C:\Program Files\MIDAS\MIDAS GEN NX\SVG")
 
 LOCK = threading.RLock()
-STATE = {"model": None, "name": "(未読込)", "report": None, "results": None, "path": None, "hist": None}
+STATE = {"model": None, "name": "(未読込)", "report": None, "results": None, "path": None, "hist": None, "rev": 0}
+
+
+def _bump():
+    """モデル・結果が変わったら数を進める（画面が見て、AI など外からの変更を自動で読み直す）。"""
+    STATE["rev"] = STATE.get("rev", 0) + 1
 
 
 def demo_model():
@@ -300,6 +305,7 @@ def _set_model(m, path=None, report=None, keep_history=False):
     STATE["path"] = path
     STATE["report"] = report
     STATE["results"] = None
+    _bump()
     if not keep_history:
         STATE["hist"] = History()
 
@@ -335,10 +341,98 @@ def make_handler():
             self._send(200, raw=open(path, "rb").read(), ctype=ctype)
 
         def _geo(self, extra=None):
-            return self._send(200, model_geometry(STATE["model"]) | {"report": STATE["report"]} | (extra or {}))
+            return self._send(200, model_geometry(STATE["model"]) | {"report": STATE["report"], "rev": STATE.get("rev", 0)} | (extra or {}))
+
+        def _port(self):
+            return self.server.server_address[1]
+
+        def _ensure_model(self):
+            if STATE["model"] is None:
+                _set_model(demo_simple_beam())
+            return STATE["model"]
+
+        def _do_cmd(self, op, args):
+            """コマンド 1 つ（履歴に積む。失敗したら元に戻す）。"""
+            m = self._ensure_model()
+            STATE["hist"].push(m)
+            try:
+                msg = P.apply(m, op, args or {})
+            except Exception:
+                STATE["model"] = STATE["hist"].back(m); STATE["hist"].redo.clear()
+                raise
+            had = STATE.get("results") is not None
+            STATE["results"] = None
+            _bump()
+            return msg + ("（モデルを変更したので解析結果を削除しました）" if had else "")
+
+        def _v1_get(self, p, q):
+            from . import api_v1 as A
+            if p in ("/api/v1", "/api/v1/"):
+                return self._send(200, A.guide(self._port()))
+            if p == "/api/openapi.json":
+                return self._send(200, A.openapi(self._port()))
+            if p == "/api/v1/commands":
+                return self._send(200, A.command_list())
+            if p == "/api/v1/rev":
+                return self._send(200, {"rev": STATE.get("rev", 0)})
+            with LOCK:
+                m = self._ensure_model()
+                if p == "/api/v1/model":
+                    return self._send(200, P.to_dict(m))
+                if p == "/api/v1/summary":
+                    return self._send(200, A.summary(m, STATE))
+                if p == "/api/v1/results":
+                    lc = (q.get("lc") or [""])[0]
+                    return self._send(200, A.results(m, _results(), lc))
+            return self._send(404, {"message": "unknown api（GET /api/v1 に一覧）"})
+
+        def _v1_post(self, p, body):
+            from . import api_v1 as A
+            if p == "/api/v1/command":
+                msg = self._do_cmd(body["op"], body.get("args", {}))
+                return self._send(200, {"ok": True, "message": msg, "summary": A.summary(STATE["model"], STATE)})
+            if p == "/api/v1/commands":
+                done = []
+                for i, c in enumerate(body.get("commands", [])):
+                    try:
+                        done.append(self._do_cmd(c["op"], c.get("args", {})))
+                    except Exception as e:  # noqa: BLE001
+                        return self._send(400, {"ok": False, "failed_index": i, "failed_op": c.get("op"), "message": str(e),
+                                                "done": done, "summary": A.summary(STATE["model"], STATE)})
+                return self._send(200, {"ok": True, "messages": done, "summary": A.summary(STATE["model"], STATE)})
+            if p == "/api/v1/analyze":
+                STATE["results"] = None
+                r = analysis_summary(); _bump()
+                return self._send(200, r)
+            if p == "/api/v1/new":
+                m = Model(body.get("name") or "無題")
+                P.apply(m, "material_set", {"name": "SN400B", "E": 205000.0, "nu": 0.3, "density": 7.85e-9})
+                _set_model(m)
+                return self._send(200, {"ok": True, "message": "新規モデル（材料 1: SN400B）", "summary": A.summary(m, STATE)})
+            if p in ("/api/v1/open", "/api/v1/save", "/api/v1/undo", "/api/v1/redo", "/api/v1/modal"):
+                return None      # 既存の処理へ
+            return self._send(404, {"message": "unknown api（GET /api/v1 に一覧）"})
+
+        def do_PUT(self):
+            p = self.path.split("?")[0]
+            with LOCK:
+                try:
+                    if p == "/api/v1/model":
+                        _set_model(P.from_dict(self._body()))
+                        from . import api_v1 as A
+                        return self._send(200, {"ok": True, "summary": A.summary(STATE["model"], STATE)})
+                    return self._send(404, {"message": "unknown api"})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"message": str(e)})
 
         def do_GET(self):
             p = self.path.split("?")[0]
+            if p.startswith("/api/v1") or p == "/api/openapi.json":
+                from urllib.parse import urlparse, parse_qs
+                try:
+                    return self._v1_get(p, parse_qs(urlparse(self.path).query))
+                except Exception as e:  # noqa: BLE001
+                    return self._send(500, {"message": str(e)})
             if p == "/api/files":
                 return self._send(200, {"files": [f for f in SAMPLE_MGT if os.path.exists(f)],
                                         "docs": DOCS})
@@ -376,6 +470,11 @@ def make_handler():
             p = self.path.split("?")[0]
             try:
                 body = self._body()
+                if p.startswith("/api/v1/"):
+                    r = self._v1_post(p, body)
+                    if r is not None or p not in ("/api/v1/open", "/api/v1/save", "/api/v1/undo", "/api/v1/redo", "/api/v1/modal"):
+                        return r
+                    p = p.replace("/api/v1/", "/api/")           # 既存の処理（開く・保存・元に戻す・固有値）
                 if p == "/api/current":
                     if STATE["model"] is None:
                         _set_model(demo_simple_beam())
@@ -420,24 +519,13 @@ def make_handler():
                     P.save(STATE["model"], path); STATE["path"] = path
                     return self._geo({"message": f"保存しました: {path}"})
                 if p == "/api/cmd":
-                    m = STATE["model"]
-                    STATE["hist"].push(m)
-                    try:
-                        msg = P.apply(m, body["op"], body.get("args", {}))
-                    except Exception:
-                        STATE["model"] = STATE["hist"].back(m); STATE["hist"].redo.clear()
-                        raise
-                    had = STATE.get("results") is not None
-                    STATE["results"] = None
-                    if had:
-                        msg += "（モデルを変更したので解析結果を削除しました）"
-                    return self._geo({"message": msg})
+                    return self._geo({"message": self._do_cmd(body["op"], body.get("args", {}))})
                 if p in ("/api/undo", "/api/redo"):
                     h = STATE["hist"]
                     m = h.back(STATE["model"]) if p == "/api/undo" else h.forward(STATE["model"])
                     if m is None:
                         return self._geo({"message": "これ以上ありません"})
-                    STATE["model"] = m; STATE["results"] = None
+                    STATE["model"] = m; STATE["results"] = None; _bump()
                     return self._geo({"message": "元に戻しました" if p == "/api/undo" else "やり直しました"})
                 if p == "/api/gennx/read":
                     from .gennx import GenNX
@@ -459,7 +547,8 @@ def make_handler():
                                             "beam": conv(r["beam"]), "heads": r["heads"]})
                 if p == "/api/analyze":
                     STATE["results"] = None
-                    return self._send(200, analysis_summary())
+                    r = analysis_summary(); _bump()
+                    return self._send(200, r)
                 if p == "/api/solve":
                     return self._send(200, static_result(STATE["model"], body["lc"]))
                 if p == "/api/modal":
@@ -486,11 +575,24 @@ def _watch_parent(pid):
     os._exit(0)
 
 
+def _write_port_file(port, parent):
+    """AI が接続先を見つけられるよう、いまの番号を %APPDATA%/framesolver/api.json に書く。"""
+    try:
+        d = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "framesolver")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "api.json"), "w", encoding="utf-8") as f:
+            json.dump({"url": f"http://127.0.0.1:{port}", "port": port, "pid": os.getpid(), "desktop": bool(parent),
+                       "guide": f"http://127.0.0.1:{port}/api/v1"}, f, ensure_ascii=False)
+    except OSError:
+        pass
+
+
 def serve(port=8765, open_browser=True, parent=None):
     if parent and os.name == "nt":
         threading.Thread(target=_watch_parent, args=(parent,), daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler())
     url = f"http://127.0.0.1:{port}/"
+    _write_port_file(port, parent)
     print(f"framesolver アプリ: {url}  （Ctrl+C で終了）")
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

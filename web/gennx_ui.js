@@ -304,6 +304,16 @@ Object.assign(DLG, {
     return { apply: async () => { if (!$("modeSelect").options.length) { msg("固有値解析の結果がありません。解析 → 固有値解析 で設定して解析実行してください。", "w"); return; }
       setLegacy("modeSelect", val("md")); setLegacy("chkAnimate", F("m_an").checked); } };
   } },
+  aiApi: { title: "API 設定（AI から操作）", build(b) {
+    const url = location.origin;
+    const txt = `framesolver（立体骨組の解析ソフト）を HTTP API で操作してください。接続先: ${url}
+まず GET ${url}/api/v1 を読んで使い方を確認し、GET ${url}/api/v1/commands でコマンドと例を見てください。単位は N, mm, rad。
+モデルは POST ${url}/api/v1/commands {"commands":[{"op":..., "args":...}]} で作り、POST ${url}/api/v1/analyze で解析、GET ${url}/api/v1/results?lc=荷重ケース名 で結果を読みます。`;
+    b.innerHTML = gfs("接続先（このPCの中だけ）", `<div class="grow2"><input class="wide" readonly value="${url}"></div>`)
+      + gfs("AI に渡す説明（コピーして ChatGPT・Copilot などに貼る）", `<textarea id="f_aitxt" style="width:100%;height:150px;font-size:12px">${esc(txt)}</textarea><div class="btnrow"><button id="f_copy">コピー</button><a href="/api/v1" target="_blank">使い方（JSON）</a> <a href="/api/openapi.json" target="_blank">OpenAPI</a></div>`)
+      + `<div class="ghint">AI がモデルを変えると、この画面も自動で最新になります。AI はこのPCで動くもの（Copilot のエージェント、Codex など、コマンドや HTTP を実行できるもの）から使えます。ブラウザ版の ChatGPT からはこのPCに届きません（docs/AI_API.md）。</div>`;
+    F("copy").onclick = () => { F("aitxt").select(); navigator.clipboard ? navigator.clipboard.writeText(F("aitxt").value) : document.execCommand("copy"); status("コピーしました"); };
+    return {}; } },
   gennxLink: { title: "API（Gen NX と接続）", build(b) {
     b.innerHTML = gfs("開いている Gen NX", `<div class="btnrow col"><button id="f_gr">Gen NX から読込</button><button id="f_gp">Gen NX へ送る（空のモデルのときだけ）</button><button id="f_gc">Gen NX の結果と比較</button></div>`)
       + `<div class="ghint">MIDAS API（MAPI-Key は保管庫）で、このPCで開いている Gen NX とつなぎます。</div>`;
@@ -445,4 +455,15 @@ window.addEventListener("load", () => {
   const am = applyModel; applyModel = function (r) { const keepAct = ACT; am(r); if (keepAct) { ACT = { nodes: new Set([...keepAct.nodes].filter(k => model.nodes[k])), elems: new Set([...keepAct.elems].filter(k => model.elements.some(e => e.id === k))) }; } gxSyncState(); };   // eslint-disable-line no-func-assign
   // ステータスバーの「選択」表示を Gen NX と同じ書き方に
   gxSyncState();
+  // AI など外から変わったら読み直す（GET /api/v1/rev を見る）
+  let lastRev = null, busy = false;
+  const am2 = applyModel; applyModel = function (r) { if (r && r.rev !== undefined) lastRev = r.rev; am2(r); };   // eslint-disable-line no-func-assign
+  setInterval(async () => {
+    if (busy || document.hidden) return;
+    try { busy = true; const j = await (await fetch("/api/v1/rev")).json();
+      if (lastRev !== null && j.rev !== lastRev) { lastRev = j.rev; const r = await post("/api/current", {}); applyModel(r);
+        if (model.analyzed && $("lcSelect").value) await showResult($("lcSelect").value); status("外部（API）からの変更を読み込みました"); }
+      else if (lastRev === null) lastRev = j.rev;
+    } catch (e) { /* サーバー再起動中など */ } finally { busy = false; }
+  }, 1500);
 });

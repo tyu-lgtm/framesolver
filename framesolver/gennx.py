@@ -21,6 +21,7 @@ from . import section_props as sp
 
 BASE = "https://moa-engineers.midasit.com:443/gen"
 KEY_PATHS = [
+    os.path.join(os.environ.get("APPDATA", ""), "framesolver", "mapi_key.txt"),     # 他の人の PC: 自分の MAPI-Key をここに置く
     os.path.join(os.environ.get("APPDATA", ""), "OpenBot", "agent-api-keys", ".vault",
                  "agent-787ac859-2620-435f-a29d-6db4a8cddb2c", "MIDAS_MAPI_KEY"),
     os.path.join(os.environ.get("APPDATA", ""), "OpenBot", "agent-api-keys", ".vault", "MIDAS_MAPI_KEY"),
@@ -42,7 +43,7 @@ class GenNX:
                     key = open(p, encoding="utf-8").read().strip()
                     break
         if not key:
-            raise GenNXError("MAPI-Key が見つかりません（OpenBot Vault の MIDAS_MAPI_KEY）")
+            raise GenNXError("MAPI-Key が見つかりません（%APPDATA%/framesolver/mapi_key.txt に Gen NX の MAPI-Key を 1 行で書いてください）")
         self._key = key
         self.timeout = timeout
 

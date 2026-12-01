@@ -207,7 +207,7 @@
         ["データジェネレーター", AP("ico24_tools_generator_datagenerator"), "na", ["dd"]], ["報告書作成", AP("ico24_tools_dynamicreport_dynamicreportgenerator"), "na", ["dd"]], ["Metaファイルを\nDXFに変換", AP("ico24_tools_generator_convertmetafilestodxffiles"), "na"]]],
       ["エディタ", [["テキスト\nエディタ", AP("ico24_tools_editor_texteditor"), "na"], ["グラフィック\nエディタ", AP("ico24_tools_editor_graphiceditor"), "na"]]],
       ["カスタマイズ", [["カスタマイズ", PJ("ico24_tools_customize_customize2"), "na", ["dd"]]]],
-      ["API", [["API\n設定", AP("ico24_apps_api_apisettings"), "dlg:gennxLink"], ["接続", AP("ico24_apps_api_connect"), "dlg:gennxLink"], ["Plug-in", AP("ico24_apps_plugin_plugin"), "na"]]],
+      ["API", [["API\n設定", AP("ico24_apps_api_apisettings"), "dlg:aiApi"], ["接続", AP("ico24_apps_api_connect"), "dlg:gennxLink"], ["Plug-in", AP("ico24_apps_plugin_plugin"), "na"]]],
       ["BIM", [["eGEN連動", AP("ico24_apps_eGen"), "na"]]]] },
   ];
   window.GX_TABS = TABS;
