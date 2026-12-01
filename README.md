@@ -155,3 +155,11 @@ Gen NX と同じく「剛床の節点に剛体連結（DX・DY・RZ が重なる
 - 固定版: デスクトップの「framesolver（固定版）」（`dist\framesolver\framesolver.exe`、Python なしで動く）。
   作り直し: `python -m PyInstaller --noconfirm --windowed --name framesolver --icon assets/framesolver.ico --add-data "web;web" --collect-submodules framesolver --exclude-module matplotlib --exclude-module tkinter --distpath dist --workpath build launcher.py`
 - どちらも計算サーバーを別プロセス（127.0.0.1 の空きポート）で動かし、画面は WebView2。保存・開くは Windows のファイル選択画面
+
+## CAD モデリング（Rhino・CAD のように空間に自由に描く）
+節点/要素 タブの先頭「節点（クリック）」「要素（クリック）」。
+- オブジェクトスナップ（ビュー左下のバーで入/切、記憶）: 端点・中点・交点（実際に交わる部材）・垂直（直前の点から）・近接（部材上）・グリッド（点グリッド・通り芯）
+- スナップしないときは作業面（構造 > 作業面・グリッド、X-Y/X-Z/Y-Z）の上。Shift = 直交、Ctrl = 鉛直（柱）
+- キー入力（ビュー左下のコマンドライン）: 長さ（マウスの向きに）／x,y,z／x,y（作業面）／@dx,dy,dz／@du,dv／@長さ<角度
+- 右クリック・Enter・ダブルクリックで連続を区切る、Esc で終了。部材の途中に置くとその部材を分割、交差する部材は交点で分割（選択可）
+- Gen NX のスナップ（節点・要素中点・点/線グリッド）より多い（交点・垂直・近接・直交・鉛直・数値入力は Rhino/CAD 流の追加）

@@ -324,6 +324,8 @@ def c_node_add(m, a):
         for i in range(n + 1):
             k, new = _node_at(m, np.asarray(p, float) + i * d, tol, a.get("merge", True))
             made += new; ids.append(k)
+    if a.get("split", False) and ids:                    # 部材の途中に打った節点で部材を分割
+        _split_at_nodes(m, ids, tol)
     return f"節点生成: {made} 個（番号 {ids[0]}〜{ids[-1]}）" if ids else "節点生成: 0 個"
 
 
@@ -367,12 +369,42 @@ def c_elem_add(m, a):
         eid = _add_elem(m, n1, n2, a["mat"], a["sec"], a.get("type", "BEAM"), a.get("angle", 0))
         if eid:
             made.append(eid)
+    newn = []
     for p1, p2 in a.get("coords", []):
-        k1, _ = _node_at(m, p1, tol); k2, _ = _node_at(m, p2, tol)
+        k1, n1 = _node_at(m, p1, tol); k2, n2 = _node_at(m, p2, tol)
+        newn += [k for k, nw in ((k1, n1), (k2, n2)) if nw]
         eid = _add_elem(m, k1, k2, a["mat"], a["sec"], a.get("type", "BEAM"), a.get("angle", 0))
         if eid:
             made.append(eid)
-    return f"要素生成: {len(made)} 個" + (f"（番号 {made[0]}〜{made[-1]}）" if made else "（同じ位置に既にある要素は作りません）")
+    extra = ""
+    if a.get("split_nodes", True) and newn:              # 新しい端点が既存の部材の途中なら、その部材を分割
+        c = _split_at_nodes(m, newn, tol)
+        extra += f"、既存の部材を端点で分割 {c}" if c else ""
+    if a.get("split_cross") and made:                    # 交差する部材どうしを交点で分割（新しい部材と既存の部材だけ調べる）
+        before = len(m.elements)
+        pts = []
+        for i in made:
+            ei = m.elements.get(i)
+            if not ei:
+                continue
+            p1, p2 = np.asarray(m.nodes[ei.n1]), np.asarray(m.nodes[ei.n2])
+            for ej in list(m.elements.values()):
+                if ej.id == i or {ei.n1, ei.n2} & {ej.n1, ej.n2}:
+                    continue
+                q1, q2 = np.asarray(m.nodes[ej.n1]), np.asarray(m.nodes[ej.n2])
+                d1, d2, r = p2 - p1, q2 - q1, p1 - q1
+                A_ = np.array([[d1 @ d1, -d1 @ d2], [d1 @ d2, -d2 @ d2]])
+                if abs(np.linalg.det(A_)) < 1e-12:
+                    continue
+                s_, t_ = np.linalg.solve(A_, np.array([-d1 @ r, -d2 @ r]))
+                if -1e-9 <= s_ <= 1 + 1e-9 and -1e-9 <= t_ <= 1 + 1e-9 and np.linalg.norm(p1 + s_ * d1 - q1 - t_ * d2) <= tol:
+                    pts.append(p1 + s_ * d1)
+        nn = {_node_at(m, p_, tol)[0] for p_ in pts}
+        for _ in range(3):
+            if not _split_at_nodes(m, nn, tol):
+                break
+        extra += f"、交点で分割（要素 +{len(m.elements) - before}）" if len(m.elements) > before else ""
+    return f"要素生成: {len(made)} 個" + (f"（番号 {made[0]}〜{made[-1]}）" if made else "（同じ位置に既にある要素は作りません）") + extra
 
 
 def c_elem_extrude(m, a):

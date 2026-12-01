@@ -1378,7 +1378,7 @@ gridPoints = function () { const g = wgrid(); if (g.on === false || !g.xs.length
   const out = []; for (const u of g.xs) for (const v of g.ys) out.push(to3(g, u, v)); return out; };
 drawExtras = function () {                              // eslint-disable-line no-func-assign
   _drawExtras0();
-  const g = wgrid(); const show = model.grid || (pickMode && pickMode.fnPoint);
+  const g = wgrid(); const show = model.grid || (pickMode && (pickMode.fnPoint || pickMode.cad));
   if (!show || g.on === false) return;
   const GB = new SegBatch();
   if (g.xs.length && g.ys.length) {
@@ -1391,8 +1391,8 @@ drawExtras = function () {                              // eslint-disable-line n
     let [a0, b0, a1, b1] = gridExtent(g); let du = g.pdx, dv = g.pdy || g.pdx;
     while (((a1 - a0) / du) * ((b1 - b0) / dv) > 40000) { du *= 2; dv *= 2; }
     const pos = [], col = [];
-    for (let u = Math.ceil(a0 / du) * du; u <= a1; u += du) for (let v = Math.ceil(b0 / dv) * dv; v <= b1; v += dv) { pos.push(...to3(g, u, v)); col.push(0.55, 0.6, 0.68); }
-    if (pos.length) G.extra.add(pointsObj(pos, col, 2));
+    for (let u = Math.ceil(a0 / du) * du; u <= a1; u += du) for (let v = Math.ceil(b0 / dv) * dv; v <= b1; v += dv) { pos.push(...to3(g, u, v)); col.push(0.42, 0.47, 0.56); }
+    if (pos.length) G.extra.add(pointsObj(pos, col, 3));
   }
 };
 extraLabels = function () {                             // eslint-disable-line no-func-assign
