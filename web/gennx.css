@@ -126,7 +126,7 @@ table.gst td { padding: 3px 12px 3px 2px; } table.gst td:last-child { text-align
 .split { background: #d3d7dc; }
 
 /* 画面の文字・リボンの大きさ（ステータスバーの倍率。3D のモデルビューは変えない） */
-:root { --uz: 1; }
+:root { --uz: 0.8; }
 #app { grid-template-rows: calc(30px * var(--uz)) calc(34px * var(--uz)) calc(112px * var(--uz)) calc(36px * var(--uz)) minmax(0, 1fr) calc(26px * var(--uz)); }
 #titlebar, #menubar, #ribbon, #qbar, #left, #right, #statusbar, #btabs, #bbody, #viewtabs, .gfmenu, #osnapbar, #cmdbar { zoom: var(--uz); }
 #uiZoom { font-size: 11.5px; padding: 1px 2px; }
@@ -142,3 +142,10 @@ table.gst td { padding: 3px 12px 3px 2px; } table.gst td:last-child { text-align
 #right { background: #e9ebef; display: flex; flex-direction: column; border-left: 1px solid #c3c8ce; }
 #right .tmTitle { flex: none; } #rClose { cursor: pointer; }
 .rtree { flex: 1; overflow: auto; background: #e9ebef; }
+
+/* リボンのボタンの間隔を詰める（ユーザーの指定） */
+.gb { padding: 3px 2px 2px; min-width: 40px; }
+.ggroup { padding: 3px 1px 0; }
+.gb .gi { margin: 2px 0 3px; }
+.qb { width: 30px; }
+.qsep { margin: 0 3px; }

@@ -538,6 +538,12 @@ def make_handler():
                         return self._geo({"message": "これ以上ありません"})
                     STATE["model"] = m; STATE["results"] = None; _bump()
                     return self._geo({"message": "元に戻しました" if p == "/api/undo" else "やり直しました"})
+                if p == "/api/gennx/read_tables":                   # ブラウザ版: ブラウザが Gen NX の API から取った表
+                    from .gennx import GenNX
+                    m, rep = GenNX.from_tables(body.get("tables") or {}).read_model()
+                    m.name = body.get("name") or "Gen NX から読込"
+                    _set_model(m, None, rep)
+                    return self._geo({"message": "Gen NX で開いているモデルを読み込みました"})
                 if p == "/api/gennx/read":
                     from .gennx import GenNX
                     m, rep = GenNX().read_model()

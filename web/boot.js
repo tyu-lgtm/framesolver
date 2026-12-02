@@ -75,7 +75,7 @@ def tecsa_export():
   const autosave = () => { clearTimeout(saveT); saveT = setTimeout(() => {
     try { const t = py.globals.get("tecsa_export")(); if (t) localStorage.setItem(KEY, t); } catch (e) { console.warn("自動保存できません（大きすぎる可能性）", e); } }, 800); };
 
-  const NOT_WEB = /^\/api\/(gennx\/|v1\/open|v1\/save|save|open$)/;
+  const NOT_WEB = /^\/api\/(gennx\/(?!read_tables)|v1\/open|v1\/save|save|open$)/;
   window.fetch = async function (input, init) {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (url.origin !== location.origin || !url.pathname.startsWith("/api/")) return realFetch(input, init);

@@ -65,8 +65,22 @@ class GenNX:
             raise GenNXError("Gen NX 側で API が未接続です（Apps → API設定 → Connect）")
         return out
 
+    # 読み込みに使う表（ブラウザ版はブラウザが API から取ってきて渡す）
+    TABLES = ("UNIT", "NODE", "MATL", "SECT", "ELEM", "CONS", "FRLS", "OFFS", "PZEF", "STLD", "CNLD", "BMLD", "BODF",
+              "LCOM-GEN", "NSPR", "RIGD", "STOR", "FBLD", "FBLA")
+
+    @classmethod
+    def from_tables(cls, tables):
+        """API を呼ばずに、取ってきた表 {名前: {...}} から読む（ブラウザ版）。"""
+        g = cls.__new__(cls)
+        g._key, g.timeout, g._tables = "", 0, tables or {}
+        return g
+
     def table(self, name):
         """/db/<name> の中身（無ければ {}）。"""
+        if getattr(self, "_tables", None) is not None:
+            v = self._tables.get(name)
+            return v if isinstance(v, dict) else {}
         out = self.call("GET", f"/db/{name}")
         v = out.get(name)
         return v if isinstance(v, dict) else {}

@@ -7,7 +7,8 @@ TecSA（テスト版、tectonica Structural Analysis） 2026-12-01
 
 ■ ブラウザ版（インストール不要）
   https://tyu-lgtm.github.io/framesolver/ を開くだけで使えます（初回は準備に 30 秒〜1 分）。
-  モデルはそのブラウザの中だけに保存されます。Gen NX 連携と AI 用の API はこのデスクトップ版だけです。
+  モデルはそのブラウザの中だけに保存されます。AI 用の API はこのデスクトップ版だけです。
+  ブラウザ版でも、Gen NX で開いているモデル（.mgbx・iGen の .mgb）を ≡ → Gen NX・iGen のファイルを開く から読めます（MAPI-Key が必要）。
 
 ■ 起動（デスクトップ版）
 1. この zip をどこかのフォルダに展開する（デスクトップ直下など。zip のままでは動きません）

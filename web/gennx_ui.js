@@ -5,7 +5,8 @@
 "use strict";
 const GXS = Object.assign({ hidden: false, shrink: false, persp: false, nodes: true }, JSON.parse(localStorage.getItem("fs_gxview") || "{}"));
 const UZ = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--uz")) || 1;
-function gxSetZoom(z) { z = Math.max(0.6, Math.min(2.5, +z || 1)); document.documentElement.style.setProperty("--uz", z); localStorage.setItem("fs_uizoom", z);
+const UZ_BASE = 0.8;                                   // 100% = 以前の 80%（ユーザーの指定）
+function gxSetZoom(z) { z = Math.max(0.6, Math.min(2.5, +z || 1)); document.documentElement.style.setProperty("--uz", z * UZ_BASE); localStorage.setItem("fs_uizoom", z);
   const s = $("uiZoom"); if (s) { if (![...s.options].some(o => +o.value === z)) s.add(new Option(Math.round(z * 100) + "%", z)); s.value = String(z); }
   if (typeof applyLayout === "function") applyLayout(); if (typeof onResize === "function") onResize(); }
 const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes }));
@@ -379,12 +380,13 @@ Object.assign(DLG, {
     F("copy").onclick = () => { F("aitxt").select(); navigator.clipboard ? navigator.clipboard.writeText(F("aitxt").value) : document.execCommand("copy"); status("コピーしました"); };
     return {}; } },
   openGen: { title: "Gen NX・iGen のファイルを開く", build(b) {
-    if (window.TECSA_WEB) { b.innerHTML = `<div class="ghint">Gen NX・iGen のファイル（.mgbx・.mgb）は、このPCの Gen NX に開かせて読むため、ブラウザ版では使えません。<br>`
-      + `デスクトップ版（TecSA.exe）を使うか、Gen NX で「ファイル → 書き出し → MIDAS/Gen MGT ファイル」で .mgt にしてから「外部ファイル読み込み（MIDAS MGT）」で読んでください。</div>`; return {}; }
+    if (window.TECSA_WEB) return gxWebGenRead(b);
     b.innerHTML = gfs("ファイル（.mgbx = Gen NX、.mgb = 旧 Gen・iGen）", `<div class="grow2"><input id="f_path" class="wide" placeholder="ファイルのフルパス">${desk() ? `<button class="sb" id="f_browse">参照...</button>` : ""}</div>`)
       + `<div class="ghint">このPCで起動している Gen NX にファイルのコピーを開かせ、API で全データを読みます（元のファイルは変えません）。<br>`
       + `<b>Gen NX で今開いているモデルは閉じます。</b>Gen NX 側で保存してから実行してください。Gen NX が起動して API が接続されている必要があります（Apps → 接続）。<br>`
       + `読めるもの: 節点・要素（梁・トラス）・材料・断面・支点・バネ・剛体連結・端部結合・剛域・層（剛床）・荷重ケース・節点荷重・梁荷重・自重・床荷重・荷重組合せ。板・壁要素などは読みません（読めなかったものはメッセージに出ます）。</div>`;
+    b.insertAdjacentHTML("beforeend", gfs("ファイルを指定せずに読む", `<div class="btnrow"><button id="f_cur">Gen NX で今開いているモデルを読む</button></div><div class="ghint">Gen NX で自分でファイルを開いてから押すと、Gen NX の中を閉じずに読めます。</div>`));
+    F("cur").onclick = () => loadModel("/api/gennx/read", {});
     if (F("browse")) F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) F("path").value = p; };
     return { applyLabel: "開く", apply: wrap(async () => {
       if (!val("path")) throw new Error("ファイルを選んでください");
@@ -454,6 +456,35 @@ function gxOrtho(mx, my) {
 }
 
 // ================= 組み込み =================
+// ================= ブラウザ版: Gen NX で開いているモデルを読む（MIDAS API をブラウザから直接） =================
+const MAPI = "https://moa-engineers.midasit.com:443/gen";
+const GX_TABLES = ["UNIT", "NODE", "MATL", "SECT", "ELEM", "CONS", "FRLS", "OFFS", "PZEF", "STLD", "CNLD", "BMLD", "BODF",
+  "LCOM-GEN", "NSPR", "RIGD", "STOR", "FBLD", "FBLA"];
+function gxWebGenRead(b) {
+  const saved = localStorage.getItem("tecsa_mapi_key") || "";
+  b.innerHTML = gfs("手順", `<div class="ghint" style="margin:0">1. このPCで Gen NX を起動し、読みたいファイル（.mgbx・iGen/旧 Gen の .mgb）を Gen NX で開く<br>`
+      + `2. Gen NX の Apps → API 設定 で MAPI-Key を確認し、Apps → 接続 を押す<br>3. 下に MAPI-Key を入れて「読込」</div>`)
+    + gfs("MAPI-Key（Gen NX の API キー）", `<div class="grow2"><input id="f_key" class="wide" type="password" value="${esc(saved)}" autocomplete="off"></div>${chk("keep", "このブラウザに覚える", !!saved)}`)
+    + `<div class="ghint">Gen NX で今開いているモデルを、MIDAS の API（${MAPI}）から直接読みます。キーは MIDAS にだけ送り、TecSA や他の所には送りません。<br>`
+    + `読めるもの: 節点・梁/トラス要素・材料・断面・支点・バネ・剛体連結・端部結合・剛域・層（剛床）・荷重ケース・節点荷重・梁荷重・自重・床荷重・荷重組合せ。</div>`;
+  return { applyLabel: "読込", apply: wrap(async () => {
+    const key = val("key").trim(); if (!key) throw new Error("MAPI-Key を入れてください");
+    if (F("keep").checked) localStorage.setItem("tecsa_mapi_key", key); else localStorage.removeItem("tecsa_mapi_key");
+    status("Gen NX から読んでいます…"); const tables = {};
+    for (const t of GX_TABLES) {
+      let r;
+      try { r = await fetch(`${MAPI}/db/${t}`, { headers: { "MAPI-Key": key } }); }
+      catch (e) { throw new Error("MIDAS の API に届きません（インターネット接続を確認）"); }
+      const j = await r.json().catch(() => ({}));
+      const m = JSON.stringify(j).toLowerCase();
+      if (m.includes("client does not exist")) throw new Error("Gen NX が API に接続されていません（Gen NX の Apps → 接続 を押してください）");
+      if (r.status === 401 || r.status === 403 || m.includes("invalid") && m.includes("key")) throw new Error("MAPI-Key が違います");
+      if (j && j[t]) tables[t] = j[t];
+    }
+    if (!tables.NODE) throw new Error("Gen NX のモデルに節点がありません（Gen NX でファイルを開いてから）");
+    await loadModel("/api/gennx/read_tables", { tables, name: "Gen NX から読込" }); }) };
+}
+
 // ================= ブラウザ版（boot.js）だけの違い =================
 function gxWebMode() {
   if (!window.TECSA_WEB) return;
@@ -476,7 +507,7 @@ function gxWebMode() {
   const aiMsg = `<div class="ghint">ブラウザ版には AI 用の API はありません（このページの中だけで計算しているため、外から操作できません）。<br>`
     + `AI（Copilot・Codex など）から操作したいときは、デスクトップ版（TecSA.exe）を使ってください。</div>`;
   DLG.aiApi = { title: "API 設定（AI から操作）", build(b) { b.innerHTML = aiMsg; return {}; } };
-  DLG.gennxLink = { title: "API（Gen NX と接続）", build(b) { b.innerHTML = `<div class="ghint">Gen NX との連携（読み込み・送信・結果比較）はブラウザ版では使えません。デスクトップ版で使えます。</div>`; return {}; } };
+  DLG.gennxLink = { title: "Gen NX から読込", build: gxWebGenRead };
   const up = $("btnUpdate"); if (up) up.style.display = "none";
 }
 
@@ -515,7 +546,7 @@ window.addEventListener("load", () => {
   $("unitF").insertAdjacentHTML("beforebegin", `<span class="uzl" title="リボン・文字の大きさ">画面</span><select id="uiZoom" title="リボン・文字の大きさ（Ctrl+Shift+＋／－）">${[0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map(v => `<option value="${v}">${Math.round(v * 100)}%</option>`).join("")}</select>`);
   $("uiZoom").onchange = () => gxSetZoom($("uiZoom").value);
   gxSetZoom(localStorage.getItem("fs_uizoom") || 1);
-  document.addEventListener("keydown", ev => { if (!(ev.ctrlKey && ev.shiftKey)) return; const st = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]; const i = st.findIndex(v => v >= UZ() - 1e-6);
+  document.addEventListener("keydown", ev => { if (!(ev.ctrlKey && ev.shiftKey)) return; const st = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]; const i = st.findIndex(v => v >= UZ() / UZ_BASE - 1e-6);
     if (ev.key === "+" || ev.key === ";" || ev.code === "Equal" || ev.code === "NumpadAdd") { ev.preventDefault(); gxSetZoom(st[Math.min(st.length - 1, i + 1)]); }
     if (ev.key === "-" || ev.key === "_" || ev.code === "Minus" || ev.code === "NumpadSubtract") { ev.preventDefault(); gxSetZoom(st[Math.max(0, i - 1)]); } });
   // 番号で選択（Gen NX のツールバーの「選択された節点／要素の数」の欄）
