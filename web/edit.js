@@ -592,61 +592,9 @@ function drawExtras() {
   if (!G.extra) { G.extra = new THREE.Group(); scene.add(G.extra); }
   clear(G.extra);
   const S = span();
-  if ($("chkBndr").checked) {
-    for (const lk of model.rigid_links || []) for (const s of lk.slaves) {
-      if (!model.nodes[s] || !model.nodes[lk.master]) continue;
-      const g = new THREE.BufferGeometry().setFromPoints([nodeP(lk.master), nodeP(s)]);
-      const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: 0x9333ea, dashSize: S / 150, gapSize: S / 200 })); l.computeLineDistances(); G.extra.add(l);
-    }
-    const tol = Math.max(1e-3, 1e-6 * S);
-    for (const st of model.stories || []) {
-      if (!st.rigid) continue;
-      const pts = Object.values(model.nodes).filter(p => Math.abs(p[2] - st.level) <= tol).map(p => [p[0], p[1]]);
-      const hull = convexHull(pts); if (hull.length < 3) continue;
-      const shape = new THREE.Shape(hull.map(p => new THREE.Vector2(p[0], p[1])));
-      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
-      mesh.position.z = st.level; G.extra.add(mesh);
-    }
-    const SP = new SegBatch();
-    for (const k in model.springs || {}) {                  // バネ: 節点の下にジグザグ
-      const p = nodeP(k), h = S / 40, w = h / 4; const pts = [p.clone()];
-      for (let i = 1; i <= 6; i++) pts.push(p.clone().add(new THREE.Vector3(i % 2 ? w : -w, 0, -h * i / 7)));
-      pts.push(p.clone().add(new THREE.Vector3(0, 0, -h))); SP.poly(pts, 0x7c3aed);
-    }
-    SP.flush(G.extra);
-  }
-  // 床荷重の載荷領域（表示中の荷重ケースに含まれるものを強調）
-  if ($("chkLoads").checked) {
-    const lc = $("lcSelect").value; const terms = new Set(loadTerms(lc).map(t => t[0]));
-    for (const fl of model.floor_loads || []) {
-      const ft = (model.floor_types || {})[fl.type]; if (!ft || fl.nodes.some(k => !model.nodes[k])) continue;
-      const on = ft.items.some(([c]) => terms.has(c));
-      const P = fl.nodes.map(k => nodeP(k)); P.push(P[0].clone());
-      const g = new THREE.BufferGeometry().setFromPoints(P);
-      const l = new THREE.Line(g, new THREE.LineDashedMaterial({ color: on ? 0xea580c : 0xbbbbbb, dashSize: S / 120, gapSize: S / 240 })); l.computeLineDistances(); G.extra.add(l);
-      if (on && P.length >= 4) {                      // 面（三角形の扇で塗る）
-        const geo = new THREE.BufferGeometry(); const v = [];
-        for (let i = 1; i < P.length - 2; i++) v.push(...P[0].toArray(), ...P[i].toArray(), ...P[i + 1].toArray());
-        geo.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
-        G.extra.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.10, side: THREE.DoubleSide, depthWrite: false })));
-      }
-    }
-    // 床荷重から梁へ分配した荷重（台形・三角形）
-    const Lref = S * 0.05;
-    let maxW = 1e-12; const fb = [];
-    for (const [c, fac] of loadTerms(lc)) { const d = model.loads && model.loads.cases[c]; if (!d || !d.floor_beam) continue;
-      for (const b of d.floor_beam) { fb.push([b, fac]); maxW = Math.max(maxW, Math.abs(b.w * fac), Math.abs(b.w2 * fac)); } }
-    const em = elemMap(); const FB = new SegBatch();
-    for (const [b, fac] of fb) { const e = em[b.elem]; if (!e) continue;
-      const p1 = nodeP(e.n1), p2 = nodeP(e.n2), L = p1.distanceTo(p2);
-      const dv = { global_x: new THREE.Vector3(1, 0, 0), global_y: new THREE.Vector3(0, 1, 0), global_z: new THREE.Vector3(0, 0, 1) }[b.dir] || new THREE.Vector3(0, 0, 1);
-      const at = s => p1.clone().lerp(p2, s / L);
-      const t1 = at(b.a).addScaledVector(dv, -Math.sign(b.w * fac || 1) * Lref * Math.abs(b.w * fac) / maxW);
-      const t2 = at(b.b).addScaledVector(dv, -Math.sign(b.w2 * fac || 1) * Lref * Math.abs(b.w2 * fac) / maxW);
-      FB.poly([at(b.a), t1, t2, at(b.b)], 0xf97316);
-    }
-    FB.flush(G.extra, 0.8);
-  }
+  if ($("chkBndr").checked) gxBoundary();              // 剛体要素・剛床（gx_display.js）
+  GXFL = [];
+  if ($("chkLoads").checked && !(typeof RV !== "undefined" && RV !== "none")) gxFloor($("lcSelect").value);   // 床荷重（結果の表示中は描かない）
   if ($("chkAxes").checked) {
     const s = S / 45;
     const AX = new SegBatch();
@@ -671,27 +619,10 @@ function hexSvg(f) {
   return s + "</svg>";
 }
 function extraLabels() {
-  if ($("chkBndr").checked) {
-    const keys = Object.keys(model.supports); const lim = keys.length > 3000 ? 0 : keys.length;
-    for (const k of keys.slice(0, lim)) addLabel(nodeP(k), hexSvg(model.supports[k]), "lb-sup");
-    for (const k in model.springs || {}) addLabel(nodeP(k).add(new THREE.Vector3(0, 0, -span() / 40)), "バネ", "lb-bnd");
-    for (const st of model.stories || []) if (st.rigid) {
-      const pts = Object.values(model.nodes).filter(p => Math.abs(p[2] - st.level) <= Math.max(1e-3, 1e-6 * span()));
-      if (pts.length) { const mx = Math.min(...pts.map(p => p[0])), my = Math.min(...pts.map(p => p[1]));
-        addLabel(new THREE.Vector3(mx, my, st.level), `${esc(st.name)} 剛床`, "lb-bnd"); } }
-  }
+  if ($("chkBndr").checked) gxBoundaryLabels();          // 支持条件・バネ・剛体要素・剛床・剛域の数値（gx_display.js）
   if ($("chkSecName").checked && model.elements.length <= 1500)
     for (const e of model.elements) addLabel(nodeP(e.n1).lerp(nodeP(e.n2), 0.5), esc(e.secName), "lb-sec");
-  if ($("chkLoads").checked && $("chkLoadVal").checked) {
-    const lc = $("lcSelect").value; const terms = loadTerms(lc);
-    for (const fl of model.floor_loads || []) {
-      const ft = (model.floor_types || {})[fl.type]; if (!ft || fl.nodes.some(k => !model.nodes[k])) continue;
-      const vals = []; for (const [c, fac] of terms) for (const [lc2, q] of ft.items) if (lc2 === c) vals.push(q * fac);
-      if (!vals.length) continue;
-      const cen = new THREE.Vector3(); fl.nodes.forEach(k => cen.add(nodeP(k))); cen.multiplyScalar(1 / fl.nodes.length);
-      addLabel(cen, `${esc(fl.type)} ${fl.dir} ${fmtS(cQ(vals.reduce((a, b) => a + b, 0)))} ${uQ()}`, "lb-floor");
-    }
-  }
+  if ($("chkLoads").checked && !(typeof RV !== "undefined" && RV !== "none")) gxFloorLabels(labelLimit());
 }
 
 // ---------------- 初期化 ----------------

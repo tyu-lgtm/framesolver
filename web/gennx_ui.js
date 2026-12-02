@@ -9,7 +9,7 @@ const UZ_BASE = 0.8;                                   // 100% = 以前の 80%�
 function gxSetZoom(z) { z = Math.max(0.6, Math.min(2.5, +z || 1)); document.documentElement.style.setProperty("--uz", z * UZ_BASE); localStorage.setItem("fs_uizoom", z);
   const s = $("uiZoom"); if (s) { if (![...s.options].some(o => +o.value === z)) s.add(new Option(Math.round(z * 100) + "%", z)); s.value = String(z); }
   if (typeof applyLayout === "function") applyLayout(); if (typeof onResize === "function") onResize(); }
-const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes }));
+const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes, dsp: GXS.dsp || {} }));
 
 // ================= 自作の線画アイコン（ブラウザ版・Gen NX が無い PC） =================
 const WIC = [["選択解除", "deselect"], ["解除", "deselect"], ["選択", "select"], ["節点荷重", "nload"], ["梁要素荷重", "bload"], ["梁風圧", "bload"], ["床荷重", "floor"], ["自重", "selfw"],
@@ -331,10 +331,13 @@ Object.assign(DLG, {
   display: { title: "ディスプレイ", build(b) {
     b.innerHTML = gfs("節点・要素", chk("d_nid", "節点番号", $("chkNodeIds").checked) + chk("d_eid", "要素番号", $("chkElemIds").checked) + chk("d_sec", "断面名", $("chkSecName").checked) + chk("d_nodes", "節点表示", GXS.nodes))
       + gfs("境界条件・荷重", chk("d_bnd", "境界条件", $("chkBndr").checked) + chk("d_ax", "要素座標軸", $("chkAxes").checked) + chk("d_ld", "荷重", $("chkLoads").checked) + chk("d_lv", "荷重値", $("chkLoadVal").checked))
+      + gfs("境界条件（表示する記号）", ["sup", "spr", "rel", "off", "offd", "rlink", "diaph"].map(k => chk("g_" + k, GXD_NAMES[k], gd(k))).join(""))
+      + gfs("荷重（表示する種類）", ["nload", "bload", "fload", "fname"].map(k => chk("g_" + k, GXD_NAMES[k], gd(k))).join(""))
       + gfs("表示する荷重", lcSel())
       + gfs("描画", chk("d_hid", "隠線除去表示", GXS.hidden) + chk("d_shr", "要素縮小表示", GXS.shrink) + chk("d_per", "透視図", GXS.persp) + chk("d_frc", "軸力で色分け", $("chkForce").checked));
     return { apply: async () => { setLegacy("chkNodeIds", F("d_nid").checked); setLegacy("chkElemIds", F("d_eid").checked); setLegacy("chkSecName", F("d_sec").checked);
       setLegacy("chkBndr", F("d_bnd").checked); setLegacy("chkAxes", F("d_ax").checked); setLegacy("chkLoads", F("d_ld").checked); setLegacy("chkLoadVal", F("d_lv").checked); setLegacy("chkForce", F("d_frc").checked);
+      GXS.dsp = Object.fromEntries(Object.keys(GXD_DEF).map(k => [k, F("g_" + k).checked]));
       GXS.nodes = F("d_nodes").checked; GXS.hidden = F("d_hid").checked; GXS.shrink = F("d_shr").checked; const p = F("d_per").checked; saveGXS();
       if (p !== GXS.persp) GXFN.tglPersp(); await applyLc(); drawAll(); gxSyncState(); } };
   } },
@@ -584,22 +587,13 @@ window.addEventListener("load", () => {
   const dm = drawModel; drawModel = function () {                    // eslint-disable-line no-func-assign
     gxWithActive(() => {
       dm();
-      if (!GXS.nodes) G.model.children.filter(o => o.isPoints).forEach(o => { G.model.remove(o); o.geometry.dispose(); o.material.dispose(); });
+      if (!GXS.nodes) G.model.children.filter(o => o.isPoints && !o.userData.keep).forEach(o => { G.model.remove(o); o.geometry.dispose(); o.material.dispose(); });
       const lines = G.model.children.find(o => o.isLineSegments);
       if (GXS.shrink && lines) {                                     // 要素縮小表示: 線を両端から 10% ずつ縮める
         const a = lines.geometry.attributes.position.array;
         for (let i = 0; i < a.length; i += 6) for (let k = 0; k < 3; k++) { const p = a[i + k], q = a[i + 3 + k]; a[i + k] = p + (q - p) * 0.1; a[i + 3 + k] = q - (q - p) * 0.1; }
         lines.geometry.attributes.position.needsUpdate = true; }
       if (GXS.hidden) { gxLights(); const s = gxSolids(); if (s) { G.model.add(s); if (lines) { lines.material.transparent = true; lines.material.opacity = 0.3; } } }
-      // 剛域（直接入力）: 節点から剛域端までを太い赤紫で（Gen NX の剛域表示に相当。剛域の考慮の自動計算分は描かない）
-      const RB = new SegBatch();
-      for (const [k, o] of Object.entries(model.offsets || {})) {
-        const e = elemMap()[k]; if (!e) continue; const p1 = nodeP(e.n1), p2 = nodeP(e.n2);
-        if (o.type === "GLOBAL") { RB.seg(p1, p1.clone().add(V(o.i)), 0xc026d3); RB.seg(p2, p2.clone().add(V(o.j)), 0xc026d3); continue; }
-        const dir = p2.clone().sub(p1).normalize(); const a = Math.max(...o.i), bb = Math.max(...o.j);
-        if (a > 0) RB.seg(p1, p1.clone().addScaledVector(dir, a), 0xc026d3); if (bb > 0) RB.seg(p2, p2.clone().addScaledVector(dir, -bb), 0xc026d3);
-      }
-      const ro = RB.flush(G.model); if (ro) ro.material.linewidth = 3;
     }); };
   for (const nm of ["drawLoads", "drawDeformed", "drawDiagram", "drawReactions", "buildOverlay"]) { const f = window[nm]; if (typeof f === "function") window[nm] = function (...a) {
     // 結果の表示中は荷重を描かない（Gen NX と同じ。重なって見にくいため）

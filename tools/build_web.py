@@ -11,7 +11,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(os.path.dirname(ROOT), "tecsa_site")
 WEB = os.path.join(ROOT, "web")
-FILES = ["style.css", "gennx.css", "boot.js", "controls.js", "app.js", "ribbon.js", "edit.js", "cad.js", "gennx_ui.js", "lib/three.min.js"]
+FILES = ["style.css", "gennx.css", "boot.js", "controls.js", "app.js", "ribbon.js", "edit.js", "cad.js", "gennx_ui.js", "gx_display.js", "lib/three.min.js"]
 SKIP_PY = {"desktop.py"}                   # ウィンドウ（pywebview）用。ブラウザ版には不要
 
 

@@ -246,29 +246,22 @@ function drawModel() {
   const colorByForce = $("chkForce").checked && stat;
   if (colorByForce) for (const id in stat.diagrams) { const N = stat.diagrams[id].N; for (const v of N) maxAx = Math.max(maxAx, Math.abs(v)); }
   const hasSel = typeof sel !== "undefined";
-  const B = new SegBatch(), pinPos = [], pinCol = [];
-  const S = span(), r = S / 400;
+  const B = new SegBatch();
   for (const e of model.elements) {
     const a = model.nodes[e.n1], b = model.nodes[e.n2]; if (!a || !b) continue;
     const p1 = V(a), p2 = V(b);
-    let col = e.type === "BEAM" ? 0x1f4fa8 : 0x9a6a1f;
+    let col = GXC.elem;                                   // Gen NX: 要素は細い緑がかった線
     if (colorByForce && stat.diagrams[e.id]) col = rainbow(0.5 + 0.5 * stat.diagrams[e.id].N[0] / maxAx).getHex();
     if (hasSel && sel.elems.has(e.id)) col = 0xff1f3d;
     B.seg(p1, p2, col);
-    if (e.pin) for (const [pin, x, y] of [[e.pin[0], p1, p2], [e.pin[1], p2, p1]]) {
-      if (!pin) continue; const q = x.clone().lerp(y, Math.min(0.08, r * 4 / x.distanceTo(y))); pinPos.push(q.x, q.y, q.z); pinCol.push(1, 1, 1); }
   }
   B.flush(G.model, dim ? 0.35 : 1);
-  if (pinPos.length) {                    // ピン（白丸＋青縁）
-    const ring = pointsObj(pinPos, pinCol.map((v, i) => [0.12, 0.31, 0.66][i % 3]), 9); G.model.add(ring);
-    G.model.add(pointsObj(pinPos, pinCol, 6));
-  }
+  gxModelSymbols();                       // 端部条件の輪・剛域（gx_display.js）
   const pos = [], cols = [], spos = [], scol = [];
   for (const k in model.nodes) {
     const p = model.nodes[k]; const on = hasSel && sel.nodes.has(+k);
     if (on) { spos.push(p[0], p[1], p[2]); scol.push(1, 0.12, 0.24); continue; }
-    const c = model.supports[k] ? [0.04, 0.48, 0.24] : [0.33, 0.33, 0.33];
-    pos.push(p[0], p[1], p[2]); cols.push(...c);
+    pos.push(p[0], p[1], p[2]); cols.push(...GXC.node);   // Gen NX: 節点は小さな青い四角
   }
   if (pos.length) G.model.add(pointsObj(pos, cols, 4));
   if (spos.length) G.model.add(pointsObj(spos, scol, 8));
@@ -282,43 +275,9 @@ function loadTerms(lc) {
 }
 function elemMap() { if (!model._emap) { model._emap = {}; for (const e of model.elements) model._emap[e.id] = e; } return model._emap; }
 function drawLoads() {
-  clear(G.loads);
+  clear(G.loads); GXLL = [];
   if (!$("chkLoads").checked || !model.loads) return;
-  const lc = $("lcSelect").value; const terms = loadTerms(lc);
-  const Lref = span() * 0.08; const col = 0xe8590c; const em = elemMap();
-  let maxP = 1e-9, maxW = 1e-9;
-  for (const [c] of terms) { const d = model.loads.cases[c]; if (!d) continue;
-    d.nodal.forEach(n => maxP = Math.max(maxP, Math.hypot(n[1], n[2], n[3])));
-    d.beam.forEach(b => b.type === "POINT" ? maxP = Math.max(maxP, Math.abs(b.w)) : maxW = Math.max(maxW, Math.abs(b.w), Math.abs(b.w2))); }
-  const B = new SegBatch();
-  for (const [c, fac] of terms) {
-    const d = model.loads.cases[c]; if (!d) continue;
-    for (const n of d.nodal) {
-      const F = new THREE.Vector3(n[1], n[2], n[3]).multiplyScalar(fac); const mag = F.length(); if (mag < 1e-9 || !model.nodes[n[0]]) continue;
-      const p = nodeP(n[0]); const len = Lref * Math.max(0.35, mag / maxP);
-      B.arrow(p.clone().addScaledVector(F.clone().normalize(), -len), p, col);
-    }
-    for (const b of d.beam) {
-      const e = em[b.elem]; if (!e) continue;
-      const p1 = nodeP(e.n1), p2 = nodeP(e.n2); const L = p1.distanceTo(p2); const ax = localAxes(p1, p2, e.angle || 0);
-      const dv = { global_x: new THREE.Vector3(1, 0, 0), global_y: new THREE.Vector3(0, 1, 0), global_z: new THREE.Vector3(0, 0, 1),
-        local_x: ax.x, local_y: ax.y, local_z: ax.z }[b.dir.toLowerCase()];
-      const at = s => p1.clone().lerp(p2, s / L);
-      if (b.type === "POINT") {
-        const v = b.w * fac; const len = Lref * Math.max(0.35, Math.abs(v) / maxP); const p = at(b.a);
-        B.arrow(p.clone().addScaledVector(dv, -Math.sign(v) * len), p, col); continue;
-      }
-      const a = b.type === "UNIFORM" ? 0 : b.a, bb = b.type === "UNIFORM" ? L : (b.b === null ? L : b.b);
-      const n = Math.max(3, Math.round(9 * (bb - a) / L)); const tails = [];
-      for (let i = 0; i <= n; i++) {
-        const s = a + (bb - a) * i / n; const w = (b.w + (b.w2 - b.w) * i / n) * fac;
-        const len = Lref * 0.6 * Math.abs(w) / maxW; const p = at(s); const tail = p.clone().addScaledVector(dv, -Math.sign(w || 1) * len);
-        tails.push(tail); if (len > 1e-9) B.arrow(tail, p, col, Lref * 0.12);
-      }
-      B.poly(tails, col);
-    }
-  }
-  B.flush(G.loads);
+  gxLoads(loadTerms($("lcSelect").value));               // Gen NX と同じ表し方（gx_display.js）
 }
 
 // ---- 変形図（コンター） ----
@@ -434,24 +393,8 @@ function buildOverlay() {
   const LIM = labelLimit();
   if ($("chkNodeIds").checked) for (const k in model.nodes) addLabel(nodeP(k), k, "lb-id");
   if ($("chkElemIds").checked) for (const e of model.elements) addLabel(nodeP(e.n1).lerp(nodeP(e.n2), 0.5), "E" + e.id, "lb-id");
-  // 荷重値
-  if ($("chkLoads").checked && $("chkLoadVal").checked && model.loads) {
-    const lc = $("lcSelect").value; const Lref = span() * 0.08; const items = [];
-    for (const [c, fac] of loadTerms(lc)) {
-      const d = model.loads.cases[c]; if (!d) continue;
-      for (const n of d.nodal) { const F = [n[1], n[2], n[3]].map(v => v * fac); const parts = [];
-        ["FX", "FY", "FZ"].forEach((nm, i) => { if (Math.abs(F[i]) > 1e-9) parts.push(`${nm} ${fmt(cF(F[i]), 2)}`); });
-        if (parts.length) items.push([nodeP(n[0]).add(new THREE.Vector3(0, 0, Lref * 1.1)), Math.hypot(...F), parts.join(" ") + ` ${uF()}`]); }
-      for (const b of d.beam) { const e = model.elements.find(x => x.id === b.elem); if (!e) continue;
-        const p1 = nodeP(e.n1), p2 = nodeP(e.n2), L = p1.distanceTo(p2);
-        const dl = { global_x: "GX", global_y: "GY", global_z: "GZ", local_x: "LX", local_y: "LY", local_z: "LZ" }[b.dir.toLowerCase()];
-        if (b.type === "POINT") items.push([p1.clone().lerp(p2, b.a / L).add(new THREE.Vector3(0, 0, Lref * 1.1)), Math.abs(b.w * fac), `${dl} ${fmt(cF(b.w * fac), 2)} ${uF()}`]);
-        else { const a = b.type === "UNIFORM" ? 0 : b.a, bb = b.type === "UNIFORM" ? L : (b.b === null ? L : b.b);
-          const txt = b.w === b.w2 ? fmtS(cW(b.w * fac)) : `${fmtS(cW(b.w * fac))}〜${fmtS(cW(b.w2 * fac))}`;
-          items.push([p1.clone().lerp(p2, (a + bb) / 2 / L).add(new THREE.Vector3(0, 0, Lref * 0.75)), Math.abs(b.w * fac), `${dl} ${txt} ${uW()}`]); } }
-    }
-    for (const [p, , t] of topN(items, Math.min(400, LIM))) addLabel(p, t, "lb-load");
-  }
+  // 荷重値（矢の根元に、矢に沿って）
+  if ($("chkLoads").checked && model.loads) gxLoadLabels(LIM);
   if (stat) {
     const f = $("chkDeformed").checked ? defScale(maxDisp()) : 0;
     const dc = $("dispComp").value || "DZ"; const idx = { DX: 0, DY: 1, DZ: 2 }[dc];
@@ -505,7 +448,10 @@ function placeOverlay() {
   const v = $("view"); const w = v.clientWidth, h = v.clientHeight;
   for (const o of overlay) { const q = o.p.clone().project(camera);
     if (q.z > 1 || q.z < -1) { o.el.style.display = "none"; continue; }
-    o.el.style.display = ""; o.el.style.transform = `translate(${((q.x + 1) / 2 * w).toFixed(1)}px, ${((1 - q.y) / 2 * h).toFixed(1)}px) translate(-50%, -115%)`; }
+    o.el.style.display = ""; const x = (q.x + 1) / 2 * w, y = (1 - q.y) / 2 * h;
+    const t = (o.rot || o.anchor) && typeof gxPlace === "function" ? gxPlace(o, x, y, w, h) : null;
+    if (t) o.el.style.transformOrigin = "0 0";
+    o.el.style.transform = t || `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -115%)`; }
 }
 
 // ---------------- クリック ----------------

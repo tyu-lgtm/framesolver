@@ -296,7 +296,7 @@ class GenNX:
             elif bl.type == "LINEAR":
                 b = L if bl.b is None else bl.b
                 w2 = bl.w if bl.w2 is None else bl.w2
-                typ = "UNILOAD" if w2 == bl.w else "TRAPLOAD"
+                typ = "UNILOAD"            # Gen NX の API では台形も UNILOAD（D1〜D2 で P1→P2。TRAPLOAD は受け付けない）
                 D, P = [bl.a / L, b / L, 0, 0], [bl.w, w2, 0, 0]
             else:
                 typ, D, P = "CONLOAD", [bl.a / L, 0, 0, 0], [bl.w, 0, 0, 0]
@@ -465,7 +465,7 @@ def _add_bmld(m, eid, it, fF, fL, report):
             if p:
                 m.add_beam_load(lc, eid, p * fF, d, "POINT", a=a, projection=proj)
     elif t in ("UNILOAD", "TRAPLOAD"):
-        p1, p2 = P[0] * fF / fL, (P[1] if t == "TRAPLOAD" else P[0]) * fF / fL
+        p1, p2 = P[0] * fF / fL, P[1] * fF / fL        # UNILOAD も D1〜D2 で P1→P2（台形）
         a1, a2 = pos[0], pos[1] if pos[1] > pos[0] else L
         if a1 < 1e-9 and abs(a2 - L) < 1e-6 and p1 == p2:
             m.add_beam_load(lc, eid, p1, d, "UNIFORM", projection=proj)

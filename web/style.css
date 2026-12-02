@@ -225,3 +225,9 @@ table.et td[contenteditable]:focus { background: #fff3c4; }
 #cmdbar { position: absolute; left: 8px; bottom: 32px; z-index: 6; display: flex; align-items: center; gap: 6px; background: rgba(30,31,34,.92); color: #f1f5f9; border-radius: 3px; padding: 3px 6px; font-size: 12px; }
 #cmdbar input { width: 260px; font-size: 12px; padding: 2px 4px; border: 1px solid #64748b; background: #0f172a; color: #f8fafc; }
 .btnrow button.on { background: #2f6fd6; color: #fff; border-color: #2f6fd6; }
+/* Gen NX と同じモデル表示の文字・記号（gx_display.js） */
+.lb-sym { padding: 0; text-shadow: none; }
+.lb-sym svg { display: block; }
+.lb-gv { color: #5b6168; font-weight: 400; font-size: 12px; font-family: "Segoe UI", "Meiryo UI", sans-serif; text-shadow: none; }
+.lb-gvf { color: #5b6168; font-weight: 400; font-size: 12px; line-height: 1.9; text-align: left; font-family: "Segoe UI", "Meiryo UI", sans-serif; text-shadow: none; }
+.lb-gvm { color: #6f747a; font-weight: 400; font-size: 12px; line-height: 1.5; font-family: "MS Gothic", "Osaka-mono", monospace; text-shadow: none; }
