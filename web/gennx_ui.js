@@ -499,9 +499,12 @@ function gxWebMode() {
     F("file").onchange = async () => { const f = F("file").files[0]; if (!f) return;
       try { const r = await post("/api/open_content", { content: await f.text() }); applyModel.seen = false; applyModel(r); onModelLoaded(); msg(`開きました: ${esc(f.name)}`, "ok"); } catch (e) { alert(e.message); } };
     return {}; } };
-  DLG.fileImport = { title: "外部ファイル読み込み（MIDAS MGT）", build(b) {
-    b.innerHTML = gfs("MGT ファイル（Gen NX のテキスト出力）", `<input id="f_file" type="file" accept=".mgt">`) + `<div class="ghint">Gen NX の「モデルデータテキスト出力」で書き出した .mgt を選んでください。</div>`;
+  DLG.fileImport = { title: "外部ファイル読み込み（MIDAS MGT・MGTX）", build(b) {
+    b.innerHTML = gfs("Gen NX のテキストファイル（.mgtx・.mgt）", `<input id="f_file" type="file" accept=".mgtx,.mgt,.mgbx,.mgb">`)
+      + `<div class="ghint">Gen NX の「ファイル → 書き出し」で書き出した .mgtx（Gen NX テキスト）または .mgt を選んでください。Gen NX が無くても読めます。<br>`
+      + `.mgbx・.mgb（Gen NX・iGen の本体ファイル）は ≡ →「Gen NX・iGen のファイルを開く」から（Gen NX で開いて読む）。</div>`;
     F("file").onchange = async () => { const f = F("file").files[0]; if (!f) return;
+      if (/\.(mgbx|mgb)$/i.test(f.name)) { msg("このファイル（.mgbx・.mgb）は Gen NX の本体ファイルです。Gen NX で開いてから ≡ →「Gen NX・iGen のファイルを開く」で読むか、Gen NX で .mgtx に書き出して選んでください。", "w"); return; }
       const path = await window.tecsaWriteFile(f.name, await f.arrayBuffer()); await loadModel("/api/open", { path }); };
     return {}; } };
   const aiMsg = `<div class="ghint">ブラウザ版には AI 用の API はありません（このページの中だけで計算しているため、外から操作できません）。<br>`
@@ -510,6 +513,10 @@ function gxWebMode() {
   DLG.gennxLink = { title: "Gen NX から読込", build: gxWebGenRead };
   const up = $("btnUpdate"); if (up) up.style.display = "none";
 }
+
+// デスクトップ版: 外部ファイル読み込みで .mgbx・.mgb を選んだら、Gen NX のモデルを閉じる前に確認
+if (!window.TECSA_WEB) { const fi = DLG.fileImport.build; DLG.fileImport.build = function (b) { const r = fi(b); const ap = r.apply;
+  r.apply = async () => { if (/\.(mgbx|mgb)"?$/i.test(val("path").trim()) && !confirm("Gen NX で今開いているモデルを閉じて、このファイルを開いて読みます。よろしいですか？")) return; return ap(); }; return r; }; }
 
 window.addEventListener("load", () => {
   if (!localStorage.getItem("fs_layout_v2")) { LAY.rhide = true; localStorage.setItem("fs_layout_v2", "1"); applyLayout(); }   // 右はツリーメニュー 2（最初は隠す）
@@ -536,7 +543,7 @@ window.addEventListener("load", () => {
   document.addEventListener("keydown", e => { if (e.key === "Escape") gxCloseDD(); });
   // ≡▾（ファイル）
   const fm = document.createElement("div"); fm.className = "gfmenu";
-  fm.innerHTML = [["新規プロジェクト", "dlg:fileNew"], ["プロジェクトを開く", "dlg:fileOpen"], ["保存", "fn:save"], ["名前を付けて保存", "dlg:fileSave"], "-", ["外部ファイル読み込み（MIDAS MGT）", "dlg:fileImport"],
+  fm.innerHTML = [["新規プロジェクト", "dlg:fileNew"], ["プロジェクトを開く", "dlg:fileOpen"], ["保存", "fn:save"], ["名前を付けて保存", "dlg:fileSave"], "-", ["外部ファイル読み込み（MIDAS MGT・MGTX）", "dlg:fileImport"],
     ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["Gen NX・iGen のファイルを開く（.mgbx・.mgb）", "dlg:openGen"], ["例題を開く", "dlg:fileDemo"], "-", ...(window.TECSA_WEB ? [] : [["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]])]
     .map(x => x === "-" ? "<hr>" : `<button data-a="${x[1]}" data-l="${x[0]}">${x[0]}</button>`).join("");
   document.body.appendChild(fm);
@@ -594,7 +601,11 @@ window.addEventListener("load", () => {
       }
       const ro = RB.flush(G.model); if (ro) ro.material.linewidth = 3;
     }); };
-  for (const nm of ["drawLoads", "drawDeformed", "drawDiagram", "drawReactions", "buildOverlay"]) { const f = window[nm]; if (typeof f === "function") window[nm] = function (...a) { return gxWithActive(() => f(...a)); }; }
+  for (const nm of ["drawLoads", "drawDeformed", "drawDiagram", "drawReactions", "buildOverlay"]) { const f = window[nm]; if (typeof f === "function") window[nm] = function (...a) {
+    // 結果の表示中は荷重を描かない（Gen NX と同じ。重なって見にくいため）
+    const c = $("chkLoads"), hide = RV !== "none" && c.checked && (nm === "drawLoads" || nm === "buildOverlay");
+    if (hide) c.checked = false;
+    try { return gxWithActive(() => f(...a)); } finally { if (hide) c.checked = true; } }; }
   if (typeof pickElemAt === "function") { const pe = pickElemAt; pickElemAt = function (...a) { return gxWithActive(() => pe(...a)); }; }   // eslint-disable-line no-func-assign
   // 視点: 平行投影（Gen NX の既定）を保つ
   const sv = setView; setView = function (k) { GXFN._prev = [camera.position.clone(), controls.target.clone()]; const p = GXS.persp; GXS.persp = true; camera.fov = FOV_PERSP; sv(k); GXS.persp = p; gxApplyPersp(true); };   // eslint-disable-line no-func-assign

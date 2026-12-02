@@ -93,7 +93,7 @@ def tecsa_export():
   };
 
   // ファイルを Python 側の仮の場所に書く（MGT・DXF をファイル選択で読むとき）
-  window.tecsaWriteFile = async (name, text) => { await ready; const p = "/tmp/upload/" + name.replace(/[^\w.\-]/g, "_"); py.FS.mkdirTree("/tmp/upload");
+  window.tecsaWriteFile = async (name, text) => { await ready; const p = "/tmp/upload/" + name.replace(/[\/:*?"<>|]/g, "_"); /* 日本語のファイル名はそのまま */ py.FS.mkdirTree("/tmp/upload");
     py.FS.writeFile(p, typeof text === "string" ? text : new Uint8Array(text)); return p; };   // 元のバイト列のまま（Shift-JIS の MGT も読める）
   // 保存（.fsj をダウンロード）
   window.tecsaDownload = async (name) => {

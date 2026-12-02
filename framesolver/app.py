@@ -500,7 +500,7 @@ def make_handler():
                         _set_model(m, None, rep)
                         return self._geo({"message": f"Gen NX で開いて読み込みました: {os.path.basename(path)}"
                                                      + ("（反映できなかったもの: " + "、".join(rep["not_reflected"]) + "）" if rep.get("not_reflected") else "")})
-                    if path.lower().endswith(".mgt"):
+                    if path.lower().endswith((".mgt", ".mgtx")):
                         from .mgt_bridge import model_from_mgt
                         m, rep = model_from_mgt(path, strict=False)
                         rep = {k: (list(v) if isinstance(v, (set,)) else v) for k, v in rep.items()}

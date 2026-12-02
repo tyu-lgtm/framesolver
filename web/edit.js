@@ -1129,8 +1129,8 @@ void _showLeft0;
 // ---- 追加のダイアログ（ファイル・プロジェクト・選択・解析制御） ----
 let eigenCtl = { on: false, n: 6 };
 Object.assign(DLG, {
-  fileImport: { title: "外部ファイル読み込み（MIDAS MGT）", build(b) {
-    b.innerHTML = fs("MGT ファイル（Gen NX の テキスト出力）", fr("パス", `<input id="f_path" type="text" value="${esc($("mgtPath").value)}">`)
+  fileImport: { title: "外部ファイル読み込み（MIDAS MGT・MGTX）", build(b) {
+    b.innerHTML = fs("Gen NX のテキスト（.mgtx・.mgt）、Gen NX・iGen の本体（.mgbx・.mgb は Gen NX で開いて読む）", fr("パス", `<input id="f_path" type="text" value="${esc($("mgtPath").value)}">`)
       + `<div class="hint">Gen NX の「モデルデータテキスト出力」で書き出した .mgt を読みます。</div>`);
     return { applyLabel: "読み込み", apply: wrap(() => loadModel("/api/open", { path: val("path") })) };
   } },

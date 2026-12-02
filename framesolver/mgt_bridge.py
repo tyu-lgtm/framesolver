@@ -191,6 +191,8 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
         Zy, Zz = (props[4], props[5]) if len(props) >= 6 else (0.0, 0.0)
         m.add_section(sid, A=A, Iy=Iy, Iz=Iz, J=J, Zy=Zy, Zz=Zz)
 
+    _section_shapes_and_shear(doc, m)
+
     for nid, nd in mf.get("NODE")["NODE"].items():
         m.add_node(int(nid), nd["X"], nd["Y"], nd["Z"])
 
@@ -229,6 +231,9 @@ def model_from_mgt(path, section_props=None, materials=None, load_cases=None,
                 m.set_selfweight(sw.lc, _num(r[0]), _num(r[1]), _num(r[2]))
     _read_beam_loads(mf, m, report)
     _read_combos(doc, m, report)
+    if not hasattr(m, "floor_types") or m.floor_types is None:
+        m.floor_types, m.floor_loads = {}, []
+    _read_floor_loads(doc, m, report)
     _report_unsupported(doc, m, report)
     if fF != 1.0 or fL != 1.0:
         _scale_to_N_mm(m, fF, fL)
@@ -355,13 +360,74 @@ def _read_combos(doc, m, report):
     flush()
 
 
-def _report_unsupported(doc, m, report):
+def _section_shapes_and_shear(doc, m):
+    """SECTION の DBUSER（寸法入力）行から形状を覚え（隠線除去表示用）、「せん断変形を考慮」(bSD=YES) ならせん断有効断面積を入れる
+    （Gen NX から直接読むときと同じ。式は section_props = Gen NX と照合済みの式）。値はモデル単位（後で換算）。"""
+    from .gennx import _props_from_shape
+    sec = doc.find("SECTION")
+    if not sec:
+        return
+    for r in sec.rows:
+        try:
+            sid = int(r[0])
+        except (ValueError, IndexError):
+            continue
+        if len(r) < 15 or r[1].strip().upper() != "DBUSER" or sid not in m.sections:
+            continue
+        shape = r[12].strip().upper()
+        try:
+            dims = [_num(x) for x in r[14:24]]
+            m.section_shapes[sid] = (shape, dims)
+            if _yes(r[10]):
+                pr = _props_from_shape(shape, dims)
+                m.sections[sid].Asy, m.sections[sid].Asz = pr.Asy or 0.0, pr.Asz or 0.0
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _yes(x):
+    return str(x).strip().upper() in ("YES", "Y", "TRUE", "1")
+
+
+def _read_floor_loads(doc, m, report):
+    """FLOADTYPE（床荷重タイプ: 名前行と荷重行の 2 行で 1 件）と FLOORLOAD（床荷重の指定）。値はモデル単位（後で換算）。"""
+    ft = doc.find("FLOADTYPE")
+    if ft:
+        rows = [r for r in ft.rows if r and any(x.strip() for x in r)]
+        for k in range(0, len(rows) - 1, 2):
+            name, desc = rows[k][0].strip(), (rows[k][1].strip() if len(rows[k]) > 1 else "")
+            vals, items, sbu = rows[k + 1], [], False
+            for a in range(0, len(vals) - 1, 3):
+                lc = vals[a].strip()
+                if lc:
+                    items.append([lc, _num(vals[a + 1])])
+                    sbu = sbu or (a + 2 < len(vals) and _yes(vals[a + 2]))
+            m.floor_types[name] = {"desc": desc, "items": items}
     fl = doc.find("FLOORLOAD")
-    if fl and fl.rows:
-        ft = doc.find("FLOADTYPE")
-        lcs = sorted({r[0] for r in (ft.rows[1::2] if ft else []) if r})
-        report["not_reflected"].append(
-            f"床荷重 FLOORLOAD {len(fl.rows)} 件（荷重ケース {', '.join(lcs)}）→ 未反映（次に対応）")
+    if not fl:
+        return
+    n_poly = n_sb = 0
+    for r in fl.rows:
+        if not r or not r[0].strip():
+            continue
+        dist = int(_num(r[1]))
+        if dist in (1, 2):
+            f = {"type": r[0].strip(), "dist": dist, "angle": _num(r[2]), "dir": r[6].strip().upper() or "GZ", "proj": _yes(r[7]),
+                 "desc": r[8].strip(), "exclude_inner": _yes(r[9]), "nodes": [int(_num(x)) for x in r[12:] if x.strip()]}
+            if int(_num(r[3])):
+                n_sb += 1
+        else:
+            f = {"type": r[0].strip(), "dist": 2, "angle": 0.0, "dir": r[2].strip().upper() or "GZ", "proj": _yes(r[3]),
+                 "desc": r[4].strip(), "exclude_inner": False, "nodes": [int(_num(x)) for x in r[6:] if x.strip()]}
+            n_poly += 1
+        m.floor_loads.append(f)
+    if n_poly:
+        report["not_reflected"].append(f"床荷重「ポリゴン」の分け方 {n_poly} 件 → 2 方向分布として扱った（Gen NX のポリゴン分配は未対応）")
+    if n_sb:
+        report["not_reflected"].append(f"床荷重の仮想小梁 {n_sb} 件 → 小梁なしとして扱った")
+
+
+def _report_unsupported(doc, m, report):
     t = report["element_types"]
     if t.get("TENSTR") or t.get("COMPTR"):
         report["not_reflected"].append(
@@ -373,8 +439,10 @@ def _report_unsupported(doc, m, report):
             report["not_reflected"].append(f"{name}（未対応）")
     stl = doc.find("STLDCASE")
     if stl:
-        report["load_cases_defined"] = [r[0] for r in stl.rows if r]
+        report["load_cases_defined"] = [r[0].strip() for r in stl.rows if r and r[0].strip()]
         m.defined_cases = list(report["load_cases_defined"])
+        m.case_defs = {r[0].strip(): {"type": (r[1].strip() if len(r) > 1 else "D") or "D", "desc": r[2].strip() if len(r) > 2 else ""}
+                       for r in stl.rows if r and r[0].strip()}
     sec = doc.find("SECTION")
     if sec:
         m.section_names = {}
@@ -387,6 +455,9 @@ def _report_unsupported(doc, m, report):
 
 def _scale_to_N_mm(m, fF, fL):
     """モデル単位（力 fF→N、長さ fL→mm）で読んだ値を N, mm にそろえる。"""
+    m.section_shapes = {k: (sh, [d * fL for d in dims]) for k, (sh, dims) in (getattr(m, "section_shapes", None) or {}).items()}
+    for t in (getattr(m, "floor_types", None) or {}).values():
+        t["items"] = [[lc, q * fF / fL ** 2] for lc, q in t["items"]]
     m.nodes = {k: tuple(c * fL for c in v) for k, v in m.nodes.items()}
     for mat in m.materials.values():
         mat.E *= fF / fL ** 2
