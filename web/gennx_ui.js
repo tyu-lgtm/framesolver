@@ -28,6 +28,25 @@ function gxDrawIcons() {
 }
 window.gxDrawIcons = gxDrawIcons;
 
+// ================= 結果の表示（Gen NX と同じく 1 種類ずつ: 反力・変形・断面力・応力度・モード） =================
+let RV = "none"; const RVLAST = { force: "My", stress: "sigma", disp: "DZ" };
+function gxRV(kind, draw = true) {
+  const set = (id, v) => { const e = $(id); if (!e) return; if (e.type === "checkbox") e.checked = v; else e.value = v; };
+  const dc = $("diagComp").value;
+  if (RV === "force" && dc && !["sigma", "tau"].includes(dc)) RVLAST.force = dc;
+  if (RV === "stress" && ["sigma", "tau"].includes(dc)) RVLAST.stress = dc;
+  if (RV === "deform" && $("dispComp").value) RVLAST.disp = $("dispComp").value;
+  RV = kind;
+  set("chkReactions", kind === "react");
+  set("chkDeformed", kind === "deform" || kind === "contour" || kind === "mode");
+  set("chkDispVal", kind === "deform");
+  if (kind === "deform") set("dispComp", RVLAST.disp);
+  if (kind === "contour" && !$("dispComp").value) set("dispComp", "D");
+  set("diagComp", kind === "force" ? RVLAST.force : kind === "stress" ? RVLAST.stress : "");
+  if (kind === "force" || kind === "stress") set("chkDiagVal", true);
+  if (draw && model) drawAll();
+}
+
 // ================= リボン・ツールバーの動作 =================
 function gxCloseDD() { document.querySelectorAll(".gdd.open, .gfmenu.open").forEach(d => d.classList.remove("open")); document.querySelectorAll(".gb.open").forEach(b => b.classList.remove("open")); }
 function gxNA(label) { msg(`「${esc(label)}」はまだありません（Gen NX との違いは docs/GenNX差分.md に記録）。`, "w"); status(`「${label}」は未対応`); }
@@ -61,11 +80,15 @@ const GXFN = {
   tglShrink() { GXS.shrink = !GXS.shrink; saveGXS(); drawAll(); gxSyncState(); },
   tglPersp() { GXS.persp = !GXS.persp; saveGXS(); gxApplyPersp(true); gxSyncState(); },
   tglNodes() { GXS.nodes = !GXS.nodes; saveGXS(); drawAll(); gxSyncState(); },
+  tglTreeL() { LAY.lhide = !LAY.lhide; applyLayout(); gxSyncState(); },
+  tglTreeR() { LAY.rhide = !LAY.rhide; applyLayout(); gxBuildRight(); gxSyncState(); },
+  tglMsgWin() { LAY.bhide = !LAY.bhide; applyLayout(); gxSyncState(); },
   tglPGrid() { gxGrid({ pon: !wgrid().pon }); }, tglLGrid() { gxGrid({ on: wgrid().on === false }); },
   snapGrid() { gxSnap("grid"); }, snapLine() { gxSnap("grid"); }, snapNode() { gxSnap("end"); }, snapElem() { gxSnap("mid", "int", "perp", "near"); },
   snapAll() { for (const k in CAD.osnap) CAD.osnap[k] = true; gxSnapSave(); }, snapNone() { for (const k in CAD.osnap) CAD.osnap[k] = false; gxSnapSave(); },
   actOn() { gxAct("on"); }, actOff() { gxAct("off"); }, actAll() { gxAct("all"); }, actInv() { gxAct("inv"); }, actPrev() { gxAct("prev"); }, actAttr() { openDlg("selAttr"); msg("属性別に選んでから「アクティブ」を押してください。"); },
-  queryNode() { setSelMode("single"); status("節点照会: 節点をクリックすると右のプロパティに出ます"); }, queryElem() { setSelMode("single"); status("要素照会: 要素をクリックすると右のプロパティに出ます"); },
+  queryNode() { setSelMode("single"); GXQ = true; status("節点照会: 節点をクリックするとメッセージウィンドウに出ます（Esc で終了）"); },
+  queryElem() { setSelMode("single"); GXQ = true; status("要素照会: 要素をクリックするとメッセージウィンドウに出ます（Esc で終了）"); },
 };
 async function gxGrid(patch) { const g = wgrid(); await cmd("grid_set", Object.assign({ plane: g.plane, z: g.z, pon: g.pon, pdx: g.pdx, pdy: g.pdy, xs: g.xs, ys: g.ys, on: g.on !== false }, patch)); gxSyncState(); }
 function gxSnap(...ks) { const on = !ks.every(k => CAD.osnap[k]); ks.forEach(k => CAD.osnap[k] = on); gxSnapSave(); }
@@ -73,7 +96,7 @@ function gxSnapSave() { localStorage.setItem("fs_osnap", JSON.stringify(CAD.osna
 function gxSyncState() {
   const g = model ? wgrid() : {};
   const st = { hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes, nid: $("chkNodeIds").checked, eid: $("chkElemIds").checked, axes: $("chkAxes").checked,
-    pgrid: !!g.pon, lgrid: g.on !== false && (g.xs || []).length > 0, sgrid: CAD.osnap.grid, sline: CAD.osnap.grid, snode: CAD.osnap.end, selem: CAD.osnap.mid };
+    tml: !LAY.lhide, tmr: !LAY.rhide, msgw: !LAY.bhide, pgrid: !!g.pon, lgrid: g.on !== false && (g.xs || []).length > 0, sgrid: CAD.osnap.grid, sline: CAD.osnap.grid, snode: CAD.osnap.end, selem: CAD.osnap.mid };
   document.querySelectorAll("[data-st]").forEach(b => b.classList.toggle("on", !!st[b.dataset.st]));
 }
 
@@ -200,6 +223,29 @@ function gxSub(key) {                         // 2 段目のタブ: 通常は �
     s.innerHTML = [["menu", "メニュー"], ["tables", "テーブル"], ["groups", "グループ"], ["tree", "作業"], ["report", "報告書"]].map(([k, t]) => `<button class="${k === w ? "sel" : ""}" data-l2="${k}">${t}</button>`).join("");
     s.querySelectorAll("[data-l2]").forEach(b => b.onclick = () => { if (b.dataset.l2 === "report") return gxNA("報告書"); showLeft(b.dataset.l2); gxSub(null); });
   }
+}
+
+let GXQ = false, RTAB = localStorage.getItem("fs_rtab") || "tree";
+function gxBuildRightShell() {
+  const r = $("right"); const keep = document.createElement("div"); keep.style.display = "none"; keep.id = "rightLegacy";
+  while (r.firstChild) keep.appendChild(r.firstChild);
+  document.body.appendChild(keep);                     // プロパティ・モデル情報は使わない（id は残す）
+  r.innerHTML = `<div class="tmTitle">ツリーメニュー 2<span class="tmPin" title="隠す" id="rClose">×</span></div>
+    <div class="tmSub" id="rSub">${[["menu", "メニュー"], ["tables", "テーブル"], ["groups", "グループ"], ["tree", "作業"]].map(([k, t]) => `<button data-rt="${k}">${t}</button>`).join("")}</div>
+    <div id="rTree" class="rtree"></div>`;
+  r.querySelectorAll("[data-rt]").forEach(b => b.onclick = () => { RTAB = b.dataset.rt; localStorage.setItem("fs_rtab", RTAB); gxBuildRight(); });
+  $("rClose").onclick = () => GXFN.tglTreeR();
+  $("rTree").onclick = e => { const n = e.target.closest(".tnode"); if (!n) return;
+    const src = { menu: "menuTree", tables: "tableTree", groups: "groupTree", tree: "tree" }[RTAB];
+    const left = $(src).querySelectorAll(".tnode")[+n.dataset.ri]; if (left) left.click(); };
+}
+function gxBuildRight() {
+  if (!$("rTree") || LAY.rhide || !model) return;
+  document.querySelectorAll("#rSub [data-rt]").forEach(b => b.classList.toggle("sel", b.dataset.rt === RTAB));
+  if (RTAB === "tree") buildTree(); else buildSideTrees();
+  const src = $({ menu: "menuTree", tables: "tableTree", groups: "groupTree", tree: "tree" }[RTAB]);
+  $("rTree").innerHTML = src.innerHTML;
+  $("rTree").querySelectorAll(".tnode").forEach((n, i) => n.dataset.ri = i);
 }
 
 // ================= 節点生成・要素生成（Gen NX と同じ入力画面。クリック配置＝CAD を内蔵） =================
@@ -332,6 +378,19 @@ Object.assign(DLG, {
       + `<div class="ghint">AI がモデルを変えると、この画面も自動で最新になります。AI はこのPCで動くもの（Copilot のエージェント、Codex など、コマンドや HTTP を実行できるもの）から使えます。ブラウザ版の ChatGPT からはこのPCに届きません（docs/AI_API.md）。</div>`;
     F("copy").onclick = () => { F("aitxt").select(); navigator.clipboard ? navigator.clipboard.writeText(F("aitxt").value) : document.execCommand("copy"); status("コピーしました"); };
     return {}; } },
+  openGen: { title: "Gen NX・iGen のファイルを開く", build(b) {
+    if (window.TECSA_WEB) { b.innerHTML = `<div class="ghint">Gen NX・iGen のファイル（.mgbx・.mgb）は、このPCの Gen NX に開かせて読むため、ブラウザ版では使えません。<br>`
+      + `デスクトップ版（TecSA.exe）を使うか、Gen NX で「ファイル → 書き出し → MIDAS/Gen MGT ファイル」で .mgt にしてから「外部ファイル読み込み（MIDAS MGT）」で読んでください。</div>`; return {}; }
+    b.innerHTML = gfs("ファイル（.mgbx = Gen NX、.mgb = 旧 Gen・iGen）", `<div class="grow2"><input id="f_path" class="wide" placeholder="ファイルのフルパス">${desk() ? `<button class="sb" id="f_browse">参照...</button>` : ""}</div>`)
+      + `<div class="ghint">このPCで起動している Gen NX にファイルのコピーを開かせ、API で全データを読みます（元のファイルは変えません）。<br>`
+      + `<b>Gen NX で今開いているモデルは閉じます。</b>Gen NX 側で保存してから実行してください。Gen NX が起動して API が接続されている必要があります（Apps → 接続）。<br>`
+      + `読めるもの: 節点・要素（梁・トラス）・材料・断面・支点・バネ・剛体連結・端部結合・剛域・層（剛床）・荷重ケース・節点荷重・梁荷重・自重・床荷重・荷重組合せ。板・壁要素などは読みません（読めなかったものはメッセージに出ます）。</div>`;
+    if (F("browse")) F("browse").onclick = async () => { const p = await desk().pick_open(); if (p) F("path").value = p; };
+    return { applyLabel: "開く", apply: wrap(async () => {
+      if (!val("path")) throw new Error("ファイルを選んでください");
+      if (!confirm("Gen NX で今開いているモデルを閉じて、このファイルを開きます。よろしいですか？")) return;
+      status("Gen NX で開いています…"); await loadModel("/api/open", { path: val("path") }); }) };
+  } },
   gennxLink: { title: "API（Gen NX と接続）", build(b) {
     b.innerHTML = gfs("開いている Gen NX", `<div class="btnrow col"><button id="f_gr">Gen NX から読込</button><button id="f_gp">Gen NX へ送る（空のモデルのときだけ）</button><button id="f_gc">Gen NX の結果と比較</button></div>`)
       + `<div class="ghint">MIDAS API（MAPI-Key は保管庫）で、このPCで開いている Gen NX とつなぎます。</div>`;
@@ -369,6 +428,15 @@ Object.assign(DLG, {
     return { apply: wrap(() => cmd("panel_zone_set", { on: radioVal("on") === "1", factor: num("zf", 1), output: +radioVal("out") })) };
   } },
 });
+for (const [key, kind] of [["rReact", "react"], ["rDeform", "deform"], ["rForce", "force"], ["rStress", "stress"], ["rContour", "contour"], ["rMode", "mode"]]) {
+  const orig = DLG[key].build;
+  DLG[key].build = function (b) {
+    gxRV(kind, false);                                 // 画面の初期値（変形図なら DZ、断面力なら前回の成分）を入れてから開く
+    const r = orig(b); const ap = r.apply;
+    r.apply = async () => { gxRV(kind); await ap(); };
+    setTimeout(() => { if (curKey === key) r.apply(); }, 0);      // Gen NX と同じく、選んだらすぐ表示
+    return r; };
+}
 DLG.nodeAdd = { title: "節点生成", keep: true, build: gxNodeAddBuild };
 DLG.elemAdd = { title: "要素生成", keep: true, build: gxElemAddBuild };
 
@@ -413,6 +481,11 @@ function gxWebMode() {
 }
 
 window.addEventListener("load", () => {
+  if (!localStorage.getItem("fs_layout_v2")) { LAY.rhide = true; localStorage.setItem("fs_layout_v2", "1"); applyLayout(); }   // 右はツリーメニュー 2（最初は隠す）
+  gxBuildRightShell();
+  gxRV("none");
+  new MutationObserver(() => { if (GXQ && $("pick").innerHTML.trim()) msg($("pick").innerHTML); }).observe($("pick"), { childList: true });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") GXQ = false; });
   gxDrawIcons();
   gxWebMode();
   gxBuildLeft();
@@ -433,7 +506,7 @@ window.addEventListener("load", () => {
   // ≡▾（ファイル）
   const fm = document.createElement("div"); fm.className = "gfmenu";
   fm.innerHTML = [["新規プロジェクト", "dlg:fileNew"], ["プロジェクトを開く", "dlg:fileOpen"], ["保存", "fn:save"], ["名前を付けて保存", "dlg:fileSave"], "-", ["外部ファイル読み込み（MIDAS MGT）", "dlg:fileImport"],
-    ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["例題を開く", "dlg:fileDemo"], "-", ...(window.TECSA_WEB ? [] : [["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]])]
+    ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["Gen NX・iGen のファイルを開く（.mgbx・.mgb）", "dlg:openGen"], ["例題を開く", "dlg:fileDemo"], "-", ...(window.TECSA_WEB ? [] : [["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]])]
     .map(x => x === "-" ? "<hr>" : `<button data-a="${x[1]}" data-l="${x[0]}">${x[0]}</button>`).join("");
   document.body.appendChild(fm);
   fm.querySelectorAll("button").forEach(b => b.onclick = () => { gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
@@ -498,11 +571,16 @@ window.addEventListener("load", () => {
   // 選択数をツールバーの欄に
   const sc = selChanged; selChanged = function () { sc(); $("qN").placeholder = `${sel.nodes.size}`; $("qE").placeholder = `${sel.elems.size}`; };   // eslint-disable-line no-func-assign
   // モデルを読んだら状態を合わせる
-  const am = applyModel; applyModel = function (r) { const keepAct = ACT; am(r); if (keepAct) { ACT = { nodes: new Set([...keepAct.nodes].filter(k => model.nodes[k])), elems: new Set([...keepAct.elems].filter(k => model.elements.some(e => e.id === k))) }; } gxSyncState(); };   // eslint-disable-line no-func-assign
+  const afterSolve = () => { if (RV === "none") msg("結果を見るには、結果タブの「反力」「変形」「断面力」「応力度」から選んでください（Gen NX と同じく 1 種類ずつ表示）。"); gxBuildRight(); };
+  const bs = $("btnSolve").onclick; $("btnSolve").onclick = async () => { await bs(); afterSolve(); };
+  const am = applyModel; applyModel = function (r) { const keepAct = ACT; am(r); setTimeout(gxBuildRight, 0); if (keepAct) { ACT = { nodes: new Set([...keepAct.nodes].filter(k => model.nodes[k])), elems: new Set([...keepAct.elems].filter(k => model.elements.some(e => e.id === k))) }; } gxSyncState(); };   // eslint-disable-line no-func-assign
   // ステータスバーの「選択」表示を Gen NX と同じ書き方に
   gxSyncState();
   // AI など外から変わったら読み直す（GET /api/v1/rev を見る）
   let lastRev = null, busy = false;
+  // 自分（この画面）の操作のあとは番号を合わせる（外からの変更と取り違えない）
+  const post0 = post; post = async function (...a) { const r = await post0(...a);   // eslint-disable-line no-func-assign
+    try { lastRev = (await (await fetch("/api/v1/rev")).json()).rev; } catch (e) { /* 無視 */ } return r; };
   const am2 = applyModel; applyModel = function (r) { if (r && r.rev !== undefined) lastRev = r.rev; am2(r); };   // eslint-disable-line no-func-assign
   setInterval(async () => {
     if (busy || document.hidden || window.TECSA_WEB) return;

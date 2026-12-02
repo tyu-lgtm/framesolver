@@ -137,3 +137,8 @@ table.gst td { padding: 3px 12px 3px 2px; } table.gst td:last-child { text-align
 .gi.wic .wl { font-size: 11px; font-weight: 700; border: 1.4px solid #8fa5c2; border-radius: 4px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; letter-spacing: -1px; }
 .qb .gi.wic, .gdi .gi.wic { width: 22px; height: 22px; } .qb .gi.wic .ic, .gdi .gi.wic .ic { width: 20px; height: 20px; }
 .qb .gi.wic .wl, .gdi .gi.wic .wl { width: 20px; height: 20px; font-size: 10px; }
+
+/* ツリーメニュー 2（右） */
+#right { background: #e9ebef; display: flex; flex-direction: column; border-left: 1px solid #c3c8ce; }
+#right .tmTitle { flex: none; } #rClose { cursor: pointer; }
+.rtree { flex: 1; overflow: auto; background: #e9ebef; }

@@ -92,6 +92,14 @@ def _beam_base(name, Lb, nodes_x, sup):
     return m
 
 
+def empty_model(name="無題"):
+    """起動時・新規: 空のモデル（材料 SN400B だけ用意。Gen NX の新規と同じく何も無い所から）。"""
+    from . import project as P
+    m = Model(name)
+    P.apply(m, "material_set", {"name": "SN400B", "E": 205000.0, "nu": 0.3, "density": 7.85e-9})
+    return m
+
+
 def demo_simple_beam():
     """単純梁＋中央集中荷重。理論: 中央たわみ PL³/48EI、中央 M=PL/4、反力 P/2。"""
     m = _beam_base("単純梁 中央集中 P=10kN（L=6m, H-400x200x8x13）", 6000.0,
@@ -345,7 +353,7 @@ def make_handler():
 
         def _ensure_model(self):
             if STATE["model"] is None:
-                _set_model(demo_simple_beam())
+                _set_model(empty_model())
             return STATE["model"]
 
         def _do_cmd(self, op, args):
@@ -474,7 +482,7 @@ def make_handler():
                     p = p.replace("/api/v1/", "/api/")           # 既存の処理（開く・保存・元に戻す・固有値）
                 if p == "/api/current":
                     if STATE["model"] is None:
-                        _set_model(demo_simple_beam())
+                        _set_model(empty_model())
                     return self._geo()
                 if p == "/api/demo":
                     _set_model(DEMOS.get(body.get("name", "simplebeam"), demo_model)())
@@ -486,6 +494,12 @@ def make_handler():
                     return self._geo({"message": "新規プロジェクト（材料 SN400B を用意しました）"})
                 if p == "/api/open":
                     path = body["path"].strip().strip('"')
+                    if path.lower().endswith((".mgbx", ".mgb")):           # Gen NX・iGen のファイル: Gen NX に開かせて読む
+                        from .gennx import GenNX
+                        m, rep = GenNX().open_file(path)
+                        _set_model(m, None, rep)
+                        return self._geo({"message": f"Gen NX で開いて読み込みました: {os.path.basename(path)}"
+                                                     + ("（反映できなかったもの: " + "、".join(rep["not_reflected"]) + "）" if rep.get("not_reflected") else "")})
                     if path.lower().endswith(".mgt"):
                         from .mgt_bridge import model_from_mgt
                         m, rep = model_from_mgt(path, strict=False)

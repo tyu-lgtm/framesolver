@@ -90,6 +90,7 @@ class GenNX:
                 report["not_reflected"].append(f"材料 {mid} {mt.get('NAME', '')}: E を決められない")
                 continue
             m.add_material(int(mid), E, nu=nu, density=wd / 9806.65, weight_density=wd)
+            m.material_names[int(mid)] = mt.get("NAME", f"材料{mid}")
         # 断面
         m.section_names, m.section_shapes = {}, {}
         for sid, s in self.table("SECT").items():
@@ -97,7 +98,8 @@ class GenNX:
             try:
                 shape, dims = _section_shape(s)
                 pr = _props_from_shape(shape, [d * fL for d in dims])
-                m.add_section(int(sid), pr.A, pr.Iy, pr.Iz, pr.J, Zy=pr.Zy, Zz=pr.Zz)
+                shear = bool((s.get("SECT_BEFORE") or {}).get("USE_SHEAR_DEFORM", False))   # Gen NX の「せん断変形を考慮」
+                m.add_section(int(sid), pr.A, pr.Iy, pr.Iz, pr.J, (pr.Asy or 0.0) if shear else 0.0, (pr.Asz or 0.0) if shear else 0.0, Zy=pr.Zy, Zz=pr.Zz)
                 m.section_shapes[int(sid)] = (shape, [d * fL for d in dims])
             except Exception as e:  # noqa: BLE001
                 report["not_reflected"].append(f"断面 {sid} {s.get('SECT_NAME', '')}: {e}")
@@ -111,7 +113,7 @@ class GenNX:
             if e["MATL"] not in m.materials or e["SECT"] not in m.sections:
                 continue
             m.add_element(int(eid), e["NODE"][0], e["NODE"][1], e["MATL"], e["SECT"],
-                          "BEAM" if t == "BEAM" else "TRUSS", angle=e.get("ANGLE", 0) or 0)
+                          t, angle=e.get("ANGLE", 0) or 0)
         report["element_types"] = types
         # 支点
         for nid, c in self.table("CONS").items():
@@ -160,9 +162,58 @@ class GenNX:
             items = [(x["LCNAME"], x["FACTOR"]) for x in c.get("vCOMB", [])]
             if items:
                 m.add_combo(c["NAME"], items)
-        if self.table("FBLA"):
-            report["not_reflected"].append("床荷重（FBLA）→ 未反映")
+        # 荷重ケースの種類
+        m.case_defs = {v.get("NAME"): {"type": v.get("TYPE", "D") or "D", "desc": v.get("DESC", "")}
+                       for _, v in sorted(self.table("STLD").items(), key=lambda kv: int(kv[0]))}
+        # 節点バネ支持（線形）
+        m.springs = {}
+        for nid, v in self.table("NSPR").items():
+            for it in v.get("ITEMS", []):
+                if str(it.get("TYPE", "LINEAR")).upper() != "LINEAR":
+                    report["not_reflected"].append(f"節点バネ {nid}: {it.get('TYPE')} は未対応（線形だけ）")
+                    continue
+                k = list(it.get("SDR", [0] * 6))[:6]
+                m.springs[int(nid)] = [k[i] * fF / fL for i in range(3)] + [k[i] * fF * fL for i in range(3, 6)]
+        # 剛体連結
+        m.rigid_links = []
+        for mid, v in self.table("RIGD").items():
+            for it in v.get("ITEMS", []):
+                m.rigid_links.append({"master": int(mid), "slaves": [int(x) for x in it.get("S_NODE", [])], "dofs": str(it.get("DOF", 111111)).zfill(6)})
+        # 層（剛床）
+        m.stories = sorted([{"name": v.get("STORY_NAME", k), "level": float(v.get("STORY_LEVEL", 0)) * fL, "rigid": bool(v.get("bFLOOR_DIAPHRAGM"))}
+                            for k, v in self.table("STOR").items()], key=lambda s_: s_["level"])
+        # 床荷重
+        m.floor_types = {}
+        for _, v in self.table("FBLD").items():
+            m.floor_types[v["NAME"]] = {"desc": v.get("DESC", ""), "items": [[it["LCNAME"], it["FLOOR_LOAD"] * fF / (fL * fL)] for it in v.get("ITEM", [])]}
+        m.floor_loads = []
+        for _, v in sorted(self.table("FBLA").items(), key=lambda kv: int(kv[0])):
+            f = {"type": v.get("FLOOR_LOAD_TYPE_NAME"), "nodes": [int(x) for x in v.get("NODES", [])], "dist": int(v.get("FLOOR_DIST_TYPE", 2)),
+                 "dir": v.get("DIR", "GZ"), "proj": bool(v.get("OPT_PROJECTION")), "exclude_inner": bool(v.get("OPT_EXCLUDE_INNER_ELEM_AREA")),
+                 "desc": v.get("DESC", ""), "angle": float(v.get("LOAD_ANGLE", 0) or 0)}
+            if int(v.get("SUB_BEAM_NUM", 0) or 0):
+                report["not_reflected"].append(f"床荷重 {f['type']}: 仮想小梁は未対応")
+            m.floor_loads.append(f)
         return m, report
+
+    def open_file(self, path):
+        """Gen NX のファイル（.mgbx・.mgb。iGen の .mgb も Gen NX が開ける）を、コピーを Gen NX で開いて読む。
+        元のファイルは変えない（Gen NX はコピーの横に .bak を作る）。Gen NX で開いていたモデルは閉じる。"""
+        import shutil
+        import tempfile
+        if not os.path.isfile(path):
+            raise GenNXError(f"ファイルがありません: {path}")
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".mgbx", ".mgb"):
+            raise GenNXError("Gen NX のファイル（.mgbx・.mgb）を選んでください")
+        d = tempfile.mkdtemp(prefix="tecsa_gennx_")
+        cp = os.path.join(d, "open" + ext)
+        shutil.copyfile(path, cp)
+        self.call("POST", "/doc/OPEN", {"Argument": cp})
+        m, rep_ = self.read_model()
+        m.name = os.path.splitext(os.path.basename(path))[0]
+        rep_["source"] = path
+        return m, rep_
 
     # ================= 書き込み（framesolver → Gen NX） =================
     def push_model(self, m: Model, force=False):

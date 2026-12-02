@@ -206,7 +206,8 @@
       ["応用機能", [["断面性能計算\n(SPC)", AP("ico24_tools_generator_sectionalpropertycalculator"), "na"], ["サイト応答解析", AP("ico24_tools_generator_SiteResponseAnalysis"), "na"], ["地震波の補正", AP("ico24_tools_generator_earthquakescalling"), "na"],
         ["データジェネレーター", AP("ico24_tools_generator_datagenerator"), "na", ["dd"]], ["報告書作成", AP("ico24_tools_dynamicreport_dynamicreportgenerator"), "na", ["dd"]], ["Metaファイルを\nDXFに変換", AP("ico24_tools_generator_convertmetafilestodxffiles"), "na"]]],
       ["エディタ", [["テキスト\nエディタ", AP("ico24_tools_editor_texteditor"), "na"], ["グラフィック\nエディタ", AP("ico24_tools_editor_graphiceditor"), "na"]]],
-      ["カスタマイズ", [["カスタマイズ", PJ("ico24_tools_customize_customize2"), "na", ["dd"]]]],
+      ["カスタマイズ", [["カスタマイズ", PJ("ico24_tools_customize_customize2"), null, [["ツリーメニュー", AP("ico24_tools_customize_treemenu"), "fn:tglTreeL", "tml"], ["ツリーメニュー 2", AP("ico24_tools_customize_treemenu2"), "fn:tglTreeR", "tmr"],
+          ["メッセージウィンドウ", AP("ico24_tools_customize_messagewindow"), "fn:tglMsgWin", "msgw"], ["全体画面", AP("ico24_tools_customize_fullscreen"), "fn:fullscreen"]]]]],
       ["API", [["API\n設定", AP("ico24_apps_api_apisettings"), "dlg:aiApi"], ["接続", AP("ico24_apps_api_connect"), "dlg:gennxLink"], ["Plug-in", AP("ico24_apps_plugin_plugin"), "na"]]],
       ["BIM", [["eGEN連動", AP("ico24_apps_eGen"), "na"]]]] },
   ];

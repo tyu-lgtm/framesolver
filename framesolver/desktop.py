@@ -92,7 +92,7 @@ class Api:
 
     def pick_open(self):
         r = self._window.create_file_dialog(self._dialog("OPEN"), allow_multiple=False,
-                                           file_types=("TecSA / MIDAS MGT (*.fsj;*.mgt)", "すべてのファイル (*.*)"))
+                                           file_types=("TecSA・Gen NX・iGen・MGT (*.fsj;*.mgbx;*.mgb;*.mgt)", "Gen NX・iGen (*.mgbx;*.mgb)", "すべてのファイル (*.*)"))
         return r[0] if r else ""
 
     def pick_save(self, name="無題.fsj", folder=""):
