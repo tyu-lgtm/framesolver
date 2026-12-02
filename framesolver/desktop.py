@@ -92,12 +92,12 @@ class Api:
 
     def pick_open(self):
         r = self._window.create_file_dialog(self._dialog("OPEN"), allow_multiple=False,
-                                           file_types=("framesolver / MIDAS MGT (*.fsj;*.mgt)", "すべてのファイル (*.*)"))
+                                           file_types=("TecSA / MIDAS MGT (*.fsj;*.mgt)", "すべてのファイル (*.*)"))
         return r[0] if r else ""
 
     def pick_save(self, name="無題.fsj", folder=""):
         r = self._window.create_file_dialog(self._dialog("SAVE"), directory=folder or "", save_filename=name,
-                                           file_types=("framesolver プロジェクト (*.fsj)",))
+                                           file_types=("TecSA プロジェクト (*.fsj)",))
         if not r:
             return ""
         return r if isinstance(r, str) else r[0]
@@ -108,7 +108,7 @@ def main():
     api = Api()
     if not api._start_server():
         raise SystemExit("計算サーバーが起動しません")
-    title = "framesolver" + ("（テスト版）" if FROZEN else "（最新版）")
+    title = "TecSA" + ("（テスト版）" if FROZEN else "（最新版）")
     api._window = webview.create_window(title, f"http://127.0.0.1:{api._port}/", js_api=api,
                                        width=1500, height=900, min_size=(1100, 700), maximized=True,
                                        text_select=True)

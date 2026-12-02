@@ -10,6 +10,24 @@ function gxSetZoom(z) { z = Math.max(0.6, Math.min(2.5, +z || 1)); document.docu
   if (typeof applyLayout === "function") applyLayout(); if (typeof onResize === "function") onResize(); }
 const saveGXS = () => localStorage.setItem("fs_gxview", JSON.stringify({ hidden: GXS.hidden, shrink: GXS.shrink, persp: GXS.persp, nodes: GXS.nodes }));
 
+// ================= 自作の線画アイコン（ブラウザ版・Gen NX が無い PC） =================
+const WIC = [["選択解除", "deselect"], ["解除", "deselect"], ["選択", "select"], ["節点荷重", "nload"], ["梁要素荷重", "bload"], ["梁風圧", "bload"], ["床荷重", "floor"], ["自重", "selfw"],
+  ["質量", "mass"], ["荷重ケース", "case"], ["荷重組合せ", "case"], ["サマリー", "summary"], ["テーブル", "table"], ["交差", "intersect"], ["属性", "modify"], ["座標軸", "axes"],
+  ["材料", "mat"], ["断面", "sec"], ["厚さ", "sec"], ["支持", "support"], ["バネ", "spring"], ["連結", "link"], ["リンク", "link"], ["結合", "release"], ["剛域", "release"],
+  ["層", "story"], ["グループ", "group"], ["ウィザード", "wizard"], ["基本構造", "wizard"], ["骨組", "wizard"], ["解析実行", "anal"], ["固有", "eigen"], ["モード", "eigen"],
+  ["情報", "info"], ["単位", "unit"], ["設定", "setting"], ["プレファレンス", "setting"], ["初期画面", "fit"], ["フィット", "fit"], ["視点", "iso"], ["アイソメ", "iso"],
+  ["上部", "iso"], ["正面", "iso"], ["右側", "iso"], ["移動", "pan"], ["ズーム", "zoom"], ["回転", "rotate"], ["グリッド", "grid"], ["スナップ", "grid"], ["開く", "open"],
+  ["読み込み", "open"], ["照会", "query"], ["API", "api"], ["接続", "api"], ["生成", "node"], ["節点", "node"], ["要素", "elem"], ["梁", "elem"], ["柱", "elem"],
+  ["コピー", "copy"], ["押し出し", "extrude"], ["分割", "divide"], ["マージ", "merge"], ["削除", "del"], ["ミラー", "mirror"], ["番号", "renum"], ["反力", "support"],
+  ["変形", "eigen"], ["変位", "eigen"], ["断面力", "bload"], ["応力", "bload"], ["保存", "open"], ["新規", "info"], ["元に戻す", "rotate"], ["やり直し", "rotate"]];
+function gxDrawIcons() {
+  document.querySelectorAll(".gi.wic:not(.done)").forEach(sp => {
+    const l = sp.dataset.l || ""; const hit = WIC.find(([k]) => l.includes(k));
+    sp.innerHTML = hit && typeof icon === "function" ? icon(hit[1]) : `<span class="wl">${esc(l.replace(/[（(].*$/, "").slice(0, 2) || "・")}</span>`;
+    sp.classList.add("done"); });
+}
+window.gxDrawIcons = gxDrawIcons;
+
 // ================= リボン・ツールバーの動作 =================
 function gxCloseDD() { document.querySelectorAll(".gdd.open, .gfmenu.open").forEach(d => d.classList.remove("open")); document.querySelectorAll(".gb.open").forEach(b => b.classList.remove("open")); }
 function gxNA(label) { msg(`「${esc(label)}」はまだありません（Gen NX との違いは docs/GenNX差分.md に記録）。`, "w"); status(`「${label}」は未対応`); }
@@ -306,7 +324,7 @@ Object.assign(DLG, {
   } },
   aiApi: { title: "API 設定（AI から操作）", build(b) {
     const url = location.origin;
-    const txt = `framesolver（立体骨組の解析ソフト）を HTTP API で操作してください。接続先: ${url}
+    const txt = `TecSA（tectonica Structural Analysis、立体骨組の解析ソフト）を HTTP API で操作してください。接続先: ${url}
 まず GET ${url}/api/v1 を読んで使い方を確認し、GET ${url}/api/v1/commands でコマンドと例を見てください。単位は N, mm, rad。
 モデルは POST ${url}/api/v1/commands {"commands":[{"op":..., "args":...}]} で作り、POST ${url}/api/v1/analyze で解析、GET ${url}/api/v1/results?lc=荷重ケース名 で結果を読みます。`;
     b.innerHTML = gfs("接続先（このPCの中だけ）", `<div class="grow2"><input class="wide" readonly value="${url}"></div>`)
@@ -368,7 +386,35 @@ function gxOrtho(mx, my) {
 }
 
 // ================= 組み込み =================
+// ================= ブラウザ版（boot.js）だけの違い =================
+function gxWebMode() {
+  if (!window.TECSA_WEB) return;
+  quickSave = function () { window.tecsaDownload(model.name || "model"); status("ダウンロードしました（.fsj）"); };   // eslint-disable-line no-func-assign
+  DLG.fileSave = { title: "名前を付けて保存", build(b) {
+    b.innerHTML = gfs("ファイル名", `<div class="grow2"><input id="f_nm" class="wide" value="${esc(model.name || "model")}"><span class="u">.fsj</span></div>`)
+      + `<div class="ghint">ブラウザ版は .fsj ファイルをダウンロードして保存します。開くときは「プロジェクトを開く」でそのファイルを選びます。<br>`
+      + `作業中のモデルは、このブラウザにも自動で保存され、次に開いたときに戻ります（別の PC・別のブラウザには移りません）。</div>`;
+    return { applyLabel: "ダウンロード", apply: () => window.tecsaDownload(val("nm")) }; } };
+  DLG.fileOpen = { title: "プロジェクトを開く", build(b) {
+    b.innerHTML = gfs("このPCから選ぶ（.fsj）", `<input id="f_file" type="file" accept=".fsj,.json">`);
+    F("file").onchange = async () => { const f = F("file").files[0]; if (!f) return;
+      try { const r = await post("/api/open_content", { content: await f.text() }); applyModel.seen = false; applyModel(r); onModelLoaded(); msg(`開きました: ${esc(f.name)}`, "ok"); } catch (e) { alert(e.message); } };
+    return {}; } };
+  DLG.fileImport = { title: "外部ファイル読み込み（MIDAS MGT）", build(b) {
+    b.innerHTML = gfs("MGT ファイル（Gen NX のテキスト出力）", `<input id="f_file" type="file" accept=".mgt">`) + `<div class="ghint">Gen NX の「モデルデータテキスト出力」で書き出した .mgt を選んでください。</div>`;
+    F("file").onchange = async () => { const f = F("file").files[0]; if (!f) return;
+      const path = await window.tecsaWriteFile(f.name, await f.arrayBuffer()); await loadModel("/api/open", { path }); };
+    return {}; } };
+  const aiMsg = `<div class="ghint">ブラウザ版には AI 用の API はありません（このページの中だけで計算しているため、外から操作できません）。<br>`
+    + `AI（Copilot・Codex など）から操作したいときは、デスクトップ版（TecSA.exe）を使ってください。</div>`;
+  DLG.aiApi = { title: "API 設定（AI から操作）", build(b) { b.innerHTML = aiMsg; return {}; } };
+  DLG.gennxLink = { title: "API（Gen NX と接続）", build(b) { b.innerHTML = `<div class="ghint">Gen NX との連携（読み込み・送信・結果比較）はブラウザ版では使えません。デスクトップ版で使えます。</div>`; return {}; } };
+  const up = $("btnUpdate"); if (up) up.style.display = "none";
+}
+
 window.addEventListener("load", () => {
+  gxDrawIcons();
+  gxWebMode();
   gxBuildLeft();
   // 上のリボン・タブ
   document.querySelectorAll(".gtab").forEach(t => t.onclick = () => {
@@ -387,7 +433,7 @@ window.addEventListener("load", () => {
   // ≡▾（ファイル）
   const fm = document.createElement("div"); fm.className = "gfmenu";
   fm.innerHTML = [["新規プロジェクト", "dlg:fileNew"], ["プロジェクトを開く", "dlg:fileOpen"], ["保存", "fn:save"], ["名前を付けて保存", "dlg:fileSave"], "-", ["外部ファイル読み込み（MIDAS MGT）", "dlg:fileImport"],
-    ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["例題を開く", "dlg:fileDemo"], "-", ["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]]
+    ["外部ファイル読み込み（AutoCAD DXF）", "dlg:dxf"], ["例題を開く", "dlg:fileDemo"], "-", ...(window.TECSA_WEB ? [] : [["ソフトの更新（修正を反映、F5）", "click:btnUpdate"]])]
     .map(x => x === "-" ? "<hr>" : `<button data-a="${x[1]}" data-l="${x[0]}">${x[0]}</button>`).join("");
   document.body.appendChild(fm);
   fm.querySelectorAll("button").forEach(b => b.onclick = () => { gxCloseDD(); gxRun(b.dataset.a, b.dataset.l); });
@@ -459,7 +505,7 @@ window.addEventListener("load", () => {
   let lastRev = null, busy = false;
   const am2 = applyModel; applyModel = function (r) { if (r && r.rev !== undefined) lastRev = r.rev; am2(r); };   // eslint-disable-line no-func-assign
   setInterval(async () => {
-    if (busy || document.hidden) return;
+    if (busy || document.hidden || window.TECSA_WEB) return;
     try { busy = true; const j = await (await fetch("/api/v1/rev")).json();
       if (lastRev !== null && j.rev !== lastRev) { lastRev = j.rev; const r = await post("/api/current", {}); applyModel(r);
         if (model.analyzed && $("lcSelect").value) await showResult($("lcSelect").value); status("外部（API）からの変更を読み込みました"); }

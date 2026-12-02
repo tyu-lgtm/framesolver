@@ -137,10 +137,7 @@ DEMOS = {"frame": demo_model, "simplebeam": demo_simple_beam,
          "cantilever": demo_cantilever, "fixed_udl": demo_fixed_udl}
 
 SAMPLE_MGT = [os.path.join(os.path.expanduser("~"), "OpenBot", "Shared", "midasfile",
-                           "samples", "sample1.mgt"),
-              os.path.join("G:" + os.sep, ".shortcut-targets-by-id", "0By6aTYhxFgQNZnJGRlRLbkVzT2M",
-                           "01.プロジェクト", "0138_ウガンダのゲストハウス", "MIDAS",
-                           "210118_yamasen-model01.mgt")]
+                           "samples", "sample1.mgt")]
 
 
 def load_data(m: Model):

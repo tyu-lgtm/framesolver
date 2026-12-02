@@ -220,7 +220,9 @@
   while (oldBar.firstChild) legacy.appendChild(oldBar.firstChild);
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const img = p => p ? `<img class="gi" src="/gxicon/${encodeURI(p).replace(/#/g, "%23")}" alt="" draggable="false">` : `<span class="gi none"></span>`;
+  // ブラウザ版・Gen NX が無い PC は自作の線画（gennx_ui.js の gxDrawIcons が描く）
+  const img = (p, lab) => (p && !window.TECSA_WEB) ? `<img class="gi" src="/gxicon/${encodeURI(p).replace(/#/g, "%23")}" alt="" draggable="false" data-l="${esc(String(lab || "").replace(/\n/g, ""))}">`
+    : `<span class="gi wic" data-l="${esc(String(lab || "").replace(/\n/g, ""))}"></span>`;
   const isG = a => a === "g";
 
   // メニュータブ（≡▾ ＋ タブ）
@@ -240,8 +242,8 @@
         const big = flag === "big" || (dd === null && b[4] === "big") || b[3] === "big" || b[4] === "big";
         const lines = esc(lab).split("\n");
         const ddHtml = hasDD && dd[0] !== "dd" ? `<div class="gdd">${dd.map(it => it === "-" ? `<hr>` :
-          `<button class="gdi${isG(it[2]) ? " dis" : ""}" data-a="${esc(it[2])}" data-l="${esc(it[0])}"${it[3] ? ` data-st="${it[3]}"` : ""}>${img(it[1])}<span>${esc(it[0])}</span></button>`).join("")}</div>` : "";
-        h += `<div class="gbw${hasDD ? " hasdd" : ""}"><button class="gb${big ? " big" : ""}${isG(act) ? " dis" : ""}" data-a="${esc(act || "dd")}" data-l="${esc(lab.replace(/\n/g, ""))}">${img(ic)}`
+          `<button class="gdi${isG(it[2]) ? " dis" : ""}" data-a="${esc(it[2])}" data-l="${esc(it[0])}"${it[3] ? ` data-st="${it[3]}"` : ""}>${img(it[1], it[0])}<span>${esc(it[0])}</span></button>`).join("")}</div>` : "";
+        h += `<div class="gbw${hasDD ? " hasdd" : ""}"><button class="gb${big ? " big" : ""}${isG(act) ? " dis" : ""}" data-a="${esc(act || "dd")}" data-l="${esc(lab.replace(/\n/g, ""))}">${img(ic, lab)}`
           + `<span class="gl">${lines.join("<br>")}</span>${hasDD ? `<span class="gar">⌄</span>` : ""}</button>${ddHtml}</div>`;
       }
       h += `</div><div class="glabel">${esc(gl)}</div></div>`;
@@ -269,11 +271,12 @@
   const qb = document.createElement("div"); qb.id = "qbar";
   qb.innerHTML = Q.map(q => q === "|" ? `<span class="qsep"></span>` : q === "#qN" ? `<input id="qN" class="qcombo" title="選択された節点の数（番号を入れると選択: 例 1to10 15）" placeholder="">`
     : q === "#qE" ? `<input id="qE" class="qcombo" title="選択された要素の数（番号を入れると選択）" placeholder="">`
-      : `<button class="qb" data-a="${esc(q[2])}" data-l="${esc(q[0])}"${q[3] ? ` data-st="${q[3]}"` : ""} title="${esc(q[0])}">${img(q[1])}</button>`).join("");
+      : `<button class="qb" data-a="${esc(q[2])}" data-l="${esc(q[0])}"${q[3] ? ` data-st="${q[3]}"` : ""} title="${esc(q[0])}">${img(q[1], q[0])}</button>`).join("");
   oldRib.after(qb);
 
   // ---- 画像が無い（Gen NX が入っていない）ときは自作の線画 ----
   document.addEventListener("error", e => { const t = e.target; if (t.tagName !== "IMG" || !t.classList.contains("gi") || t.dataset.fb) return;
     if (!t.dataset.retry) { t.dataset.retry = 1; const s = t.getAttribute("src"); setTimeout(() => { t.src = s + (s.includes("?") ? "&" : "?") + "r=1"; }, 600); return; }   // 一瞬の失敗は読み直す
-    t.dataset.fb = 1; t.classList.add("fb"); t.removeAttribute("src"); }, true);
+    const sp = document.createElement("span"); sp.className = "gi wic"; sp.dataset.l = t.dataset.l || ""; t.replaceWith(sp);
+    if (window.gxDrawIcons) window.gxDrawIcons(); }, true);
 })();

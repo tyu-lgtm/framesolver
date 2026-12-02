@@ -114,7 +114,7 @@ async function loadModel(url, body) {
 }
 // モデルの内容が変わったとき（読込・編集）の画面更新。keepView=true なら視点を保つ
 function refreshModelUI(keepView) {
-  $("title").textContent = `framesolver - [${model.name || "無題"}]${model.path ? "　" + model.path : ""}`;
+  $("title").textContent = `TecSA - [${model.name || "無題"}]${model.path ? "　" + model.path : ""}`;
   for (const id of ["lcSelect", "lcSelect2"]) {
     const sel = $(id); if (!sel) continue; const cur = sel.value; sel.innerHTML = "";
     (model.load_cases || []).forEach(lc => addOpt(sel, lc, lc + "（ST）"));

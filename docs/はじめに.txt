@@ -1,20 +1,24 @@
-framesolver（テスト版） 2026-12-01
+TecSA（テスト版、tectonica Structural Analysis） 2026-12-01
 ==================================
 
 立体骨組（梁・柱・トラス）の線形解析ソフトです。画面と操作は MIDAS Gen NX と同じにしてあり、
 計算は Gen NX と同じ結果になることを確かめた範囲があります（GenNX差分.md）。
 テスト版です。結果は必ずご自身で確認してください。
 
-■ 起動
+■ ブラウザ版（インストール不要）
+  https://tyu-lgtm.github.io/framesolver/ を開くだけで使えます（初回は準備に 30 秒〜1 分）。
+  モデルはそのブラウザの中だけに保存されます。Gen NX 連携と AI 用の API はこのデスクトップ版だけです。
+
+■ 起動（デスクトップ版）
 1. この zip をどこかのフォルダに展開する（デスクトップ直下など。zip のままでは動きません）
-2. framesolver フォルダの中の framesolver.exe をダブルクリック
+2. TecSA フォルダの中の TecSA.exe をダブルクリック
    （初回に「Windows によって PC が保護されました」と出たら「詳細情報」→「実行」）
    Python などのインストールは不要です。
 
 ■ 画面
 - 上のリボンは Gen NX と同じ並びです。まだ作っていない機能は「まだありません」と出ます（未対応一覧.md）。
 - Gen NX がインストールされている PC では、リボンのアイコンが Gen NX と同じ絵になります
-  （入っていない PC では枠だけになります）。
+  （入っていない PC では簡単な線画になります）。
 - 右下の「画面」で文字・リボンの大きさを変えられます。
 
 ■ AI から使う（ChatGPT・Copilot・Codex など）
@@ -28,7 +32,7 @@ framesolver（テスト版） 2026-12-01
   %APPDATA%\framesolver\mapi_key.txt に 1 行で書いて保存してください。
 
 ■ 入っているもの
-- framesolver\framesolver.exe … 本体
+- TecSA\TecSA.exe … 本体
 - AI_API.md … AI から使うための説明
 - GenNX差分.md … Gen NX と一致を確かめたもの・違う所
 - 未対応一覧.md … まだ作っていない機能と予定

@@ -64,7 +64,7 @@ def guide(port=None):
     """AI が最初に読む説明（GET /api/v1）。"""
     base = f"http://127.0.0.1:{port}" if port else "http://127.0.0.1:<port>"
     return {
-        "name": "framesolver", "api_version": VERSION,
+        "name": "TecSA", "api_version": VERSION,
         "what": "立体骨組（梁・柱・トラス）の線形静的解析・固有値解析。MIDAS Gen NX と同じ計算（照合済み）。テスト版。",
         "units": "N, mm, rad（荷重 N・N/mm・N·mm、応力 N/mm²）。結果も同じ単位。",
         "base_url": base,
@@ -146,7 +146,7 @@ def openapi(port=None):
     path_s = {"type": "object", "properties": {"path": {"type": "string"}, "overwrite": {"type": "boolean"}}}
     return {
         "openapi": "3.0.3",
-        "info": {"title": "framesolver API", "version": VERSION,
+        "info": {"title": "TecSA API", "version": VERSION,
                  "description": "立体骨組の線形解析（MIDAS Gen NX と同じ計算）。単位 N, mm, rad。まず GET /api/v1 を読む。"},
         "servers": [{"url": url}],
         "paths": {

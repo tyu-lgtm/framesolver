@@ -210,7 +210,7 @@ const DLG = {
   } },
   fileSave: { title: "名前を付けて保存", build(b) {
     const def = model.path || ((window.DOCS || "C:\\Users\\Public\\Documents") + "\\" + (model.name || "無題") + ".fsj");
-    b.innerHTML = fs("保存先（.fsj = framesolver のプロジェクト）", fr("パス", `<input id="f_path" type="text" value="${esc(def)}">`))
+    b.innerHTML = fs("保存先（.fsj = TecSA のプロジェクト）", fr("パス", `<input id="f_path" type="text" value="${esc(def)}">`))
       + `<div class="hint">JSON 形式のテキストです。<a href="/api/export" download="${esc(model.name || "model")}.fsj">ダウンロードして保存</a> もできます。</div>`;
     return { applyLabel: "保存", apply: wrap(async () => {
       let r; try { r = await post("/api/save", { path: val("path") }); }

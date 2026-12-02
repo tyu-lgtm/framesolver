@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import sys
 
-MIDASFILE_ROOT = r"C:\Users\拓真\OpenBot\Shared\midasfile"
+MIDASFILE_ROOT = os.path.join(os.path.expanduser("~"), "OpenBot", "Shared", "midasfile")
 if MIDASFILE_ROOT not in sys.path:
     sys.path.insert(0, MIDASFILE_ROOT)
 

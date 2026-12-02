@@ -1,6 +1,6 @@
-# framesolver を AI から使う（API v1）
+# TecSA を AI から使う（API v1）
 
-framesolver（テスト版）は、画面のほかに **HTTP の API** で操作できます。
+TecSA（テスト版、tectonica Structural Analysis）は、画面のほかに **HTTP の API** で操作できます。
 ChatGPT・Copilot・Codex などの AI に「モデルを作って解析して」と頼むと、AI がこの API を呼んで操作します。
 
 ## 1. 使える AI と使えない AI
@@ -16,7 +16,7 @@ ChatGPT（ブラウザ）に使わせるには、このPCを外へ公開する�
 
 ## 2. 接続先
 
-- framesolver を起動すると、計算サーバーが **このPCの中だけ** で動きます（外からは届きません）。
+- TecSA を起動すると、計算サーバーが **このPCの中だけ** で動きます（外からは届きません）。
 - 番号（ポート）: 固定版 `8772`、最新版 `8771`（使用中なら別の番号）。
 - いまの接続先は `%APPDATA%\framesolver\api.json` に書いてあります（`"url"`）。
 - 画面の Apps → **API 設定** に、接続先と「AI に渡す説明」が出ます（コピーして AI に貼る）。

@@ -3,11 +3,16 @@ from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = []
 hiddenimports += collect_submodules('framesolver')
+# MGT 読み込み（Shared\midasfile）。他の PC でも MGT を開けるよう同梱する
+import os as _os, sys as _sys
+MIDASFILE = _os.path.join(_os.path.expanduser('~'), 'OpenBot', 'Shared', 'midasfile')
+_sys.path.insert(0, MIDASFILE)
+hiddenimports += collect_submodules('midasfile')
 
 
 a = Analysis(
     ['launcher.py'],
-    pathex=[],
+    pathex=[MIDASFILE],
     binaries=[],
     datas=[('web', 'web')],
     hiddenimports=hiddenimports,
@@ -25,7 +30,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='framesolver',
+    name='TecSA',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -45,5 +50,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='framesolver',
+    name='TecSA',
 )

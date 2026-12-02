@@ -85,7 +85,7 @@ tot = r.reaction(1)[0] + r.reaction(4)[0]
 check(abs(tot + P) < 1e-6, "水平反力の総和 = -水平荷重（釣り合い）")
 
 # 実サンプル MGT の地形が読めるか（諸元なしで strict=False、要素は飛ばされる）
-SAMPLE = os.path.join(SHARED := r"C:\Users\拓真\OpenBot\Shared", "midasfile", "samples", "sample1.mgt")
+SAMPLE = os.path.join(SHARED := os.path.join(os.path.expanduser("~"), "OpenBot", "Shared"), "midasfile", "samples", "sample1.mgt")
 if os.path.exists(SAMPLE):
     ms, rep = model_from_mgt(SAMPLE, strict=False)
     check(len(ms.nodes) == 2369, f"実サンプル 節点 {len(ms.nodes)}")
